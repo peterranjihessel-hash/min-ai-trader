@@ -146,7 +146,7 @@ with tab1:
                     "Var tydlig med osäkerhet och att detta inte är personlig finansiell rådgivning. "
                     f"Fråga: {user_q}"
                 )
-                try:
+                 try:
                     response = model.generate_content(prompt)
                     if response.text:
                         st.write(response.text)
