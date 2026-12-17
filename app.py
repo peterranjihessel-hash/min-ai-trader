@@ -8,6 +8,8 @@ import math
 import operator
 import os
 import re
+from decimal import Decimal, InvalidOperation, localcontext
+from fractions import Fraction
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -826,6 +828,130 @@ def skapa_docx(text):
     return output.getvalue()
 
 
+def las_exakt_tal(text, falt_namn):
+    inmatning = text.strip()
+    if "," in inmatning and "." in inmatning:
+        raise ValueError(f"Använd bara ett decimaltecken för {falt_namn}.")
+    try:
+        decimal = Decimal(inmatning.replace(",", "."))
+    except (InvalidOperation, AttributeError):
+        raise ValueError(f"Ange ett giltigt tal för {falt_namn}.") from None
+    if (
+        not decimal.is_finite()
+        or len(inmatning) > 50
+        or len(decimal.as_tuple().digits) > 50
+        or abs(decimal.as_tuple().exponent) > 100
+    ):
+        raise ValueError(
+            f"Ange ett giltigt tal med högst 50 siffror för {falt_namn}."
+        )
+    return Fraction(decimal)
+
+
+def formatera_exakt(varde):
+    taljare, namnare = varde.numerator, varde.denominator
+    rest = namnare
+    tvaor = femmor = 0
+    while rest % 2 == 0:
+        rest //= 2
+        tvaor += 1
+    while rest % 5 == 0:
+        rest //= 5
+        femmor += 1
+    if rest == 1:
+        decimaler = max(tvaor, femmor)
+        with localcontext() as context:
+            context.prec = max(50, len(str(abs(taljare))) + decimaler + 2)
+            text = format(Decimal(taljare) / Decimal(namnare), "f")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+    with localcontext() as context:
+        context.prec = 40
+        approximation = format(
+            Decimal(taljare) / Decimal(namnare), ".12f"
+        ).rstrip("0").rstrip(".")
+    return f"{taljare}/{namnare} (≈ {approximation})"
+
+
+def formatera_kronor(varde):
+    ore = varde * 100
+    hela_ore, rest = divmod(abs(ore.numerator), ore.denominator)
+    if rest * 2 >= ore.denominator:
+        hela_ore += 1
+    if ore.numerator < 0:
+        hela_ore = -hela_ore
+    sign = "-" if hela_ore < 0 else ""
+    hela_ore = abs(hela_ore)
+    return f"{sign}{hela_ore // 100},{hela_ore % 100:02d} kr"
+
+
+def berakna_rabatt(belopp, rabatt_procent):
+    if belopp < 0 or not 0 <= rabatt_procent <= 100:
+        raise ValueError(
+            "Beloppet får inte vara negativt och rabatten ska vara mellan 0 och 100 %."
+        )
+    rabatt = belopp * rabatt_procent / 100
+    return rabatt, belopp - rabatt
+
+
+def berakna_bolan(lanebelopp, arsprocent, antal_ar):
+    if lanebelopp <= 0 or arsprocent < 0 or antal_ar <= 0:
+        raise ValueError(
+            "Lånebelopp och löptid måste vara positiva; räntan får inte vara negativ."
+        )
+    if arsprocent > 1000 or antal_ar > 100:
+        raise ValueError(
+            "Ange en årsränta på högst 1000 % och en löptid på högst 100 år."
+        )
+    if antal_ar.denominator != 1:
+        raise ValueError("Ange löptiden i hela år.")
+    manader = antal_ar.numerator * 12
+    manadsranta = arsprocent / 100 / 12
+    if manadsranta == 0:
+        manadsbetalning = lanebelopp / manader
+    else:
+        tillvaxt = (1 + manadsranta) ** manader
+        manadsbetalning = lanebelopp * manadsranta * tillvaxt / (tillvaxt - 1)
+    total_ranta = manadsbetalning * manader - lanebelopp
+    return manadsbetalning, total_ranta
+
+
+ENHETSFAKTORER = {
+    "Längd": {
+        "Millimeter (mm)": (Fraction(1, 1000), Fraction(0)),
+        "Centimeter (cm)": (Fraction(1, 100), Fraction(0)),
+        "Meter (m)": (Fraction(1), Fraction(0)),
+        "Kilometer (km)": (Fraction(1000), Fraction(0)),
+        "Tum (in)": (Fraction(127, 5000), Fraction(0)),
+        "Fot (ft)": (Fraction(381, 1250), Fraction(0)),
+        "Engelsk mil (mi)": (Fraction(201168, 125), Fraction(0)),
+    },
+    "Vikt": {
+        "Milligram (mg)": (Fraction(1, 1_000_000), Fraction(0)),
+        "Gram (g)": (Fraction(1, 1000), Fraction(0)),
+        "Kilogram (kg)": (Fraction(1), Fraction(0)),
+        "Uns (oz)": (Fraction(45359237, 1_600_000_000), Fraction(0)),
+        "Pound (lb)": (Fraction(45359237, 100_000_000), Fraction(0)),
+    },
+    "Volym": {
+        "Milliliter (ml)": (Fraction(1, 1000), Fraction(0)),
+        "Liter (l)": (Fraction(1), Fraction(0)),
+        "US gallon": (Fraction(3785411784, 1_000_000_000), Fraction(0)),
+    },
+    "Temperatur": {
+        "Celsius (°C)": (Fraction(1), Fraction(0)),
+        "Fahrenheit (°F)": (Fraction(5, 9), Fraction(-160, 9)),
+        "Kelvin (K)": (Fraction(1), Fraction(-27315, 100)),
+    },
+}
+
+
+def konvertera_enhet(varde, kategori, fran_enhet, till_enhet):
+    valda_enheter = ENHETSFAKTORER[kategori]
+    fran_faktor, fran_offset = valda_enheter[fran_enhet]
+    till_faktor, till_offset = valda_enheter[till_enhet]
+    return (varde * fran_faktor + fran_offset - till_offset) / till_faktor
+
+
 def visa_installningar_och_minne():
     st.subheader("💾 Minnes- & Dokumentvalv (Spara & ladda allt)")
     valvsfiler = st.file_uploader(
@@ -1569,8 +1695,109 @@ if active_view == "learning":
                 except (SyntaxError, ValueError, OverflowError, ZeroDivisionError) as exc:
                     st.error(f"Kontrollera uttrycket: {exc}")
 
+    with st.expander("🧮 Exakt kalkylator: procent, bolån & enheter"):
+        st.caption(
+            "Beräkningarna använder exakta rationella tal i Python. "
+            "Kronbelopp avrundas enbart vid visning till närmaste öre. "
+            "Använd punkt eller komma som decimaltecken."
+        )
+        kalkylator_lage = st.radio(
+            "Välj beräkning",
+            ["Procent & Rabatt", "Bolån/Ränta", "Enhetsomvandling"],
+            horizontal=True,
+            key="exact_calculator_mode",
+        )
+        if kalkylator_lage == "Procent & Rabatt":
+            rabattkolumner = st.columns(2)
+            with rabattkolumner[0]:
+                rabatt_belopp = st.text_input(
+                    "Ordinarie pris (kr)", key="exact_discount_amount"
+                )
+            with rabattkolumner[1]:
+                rabatt_procent = st.text_input(
+                    "Rabatt (%)", key="exact_discount_percent"
+                )
+            if st.button("Räkna rabatt", key="exact_discount_calculate"):
+                try:
+                    rabatt, nytt_pris = berakna_rabatt(
+                        las_exakt_tal(rabatt_belopp, "ordinarie pris"),
+                        las_exakt_tal(rabatt_procent, "rabatt"),
+                    )
+                    rabattresultat = st.columns(2)
+                    rabattresultat[0].metric("Du sparar", formatera_kronor(rabatt))
+                    rabattresultat[1].metric(
+                        "Pris efter rabatt", formatera_kronor(nytt_pris)
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+        elif kalkylator_lage == "Bolån/Ränta":
+            st.caption("Annuitetslån med månadsbetalning, utan avgifter.")
+            bolanekolumner = st.columns(3)
+            with bolanekolumner[0]:
+                lanebelopp = st.text_input(
+                    "Lånebelopp (kr)", key="exact_mortgage_principal"
+                )
+            with bolanekolumner[1]:
+                arsprocent = st.text_input(
+                    "Årsränta (%)", key="exact_mortgage_rate"
+                )
+            with bolanekolumner[2]:
+                antal_ar = st.text_input(
+                    "Löptid (hela år)", key="exact_mortgage_years"
+                )
+            if st.button("Beräkna bolån", key="exact_mortgage_calculate"):
+                try:
+                    manadsbetalning, total_ranta = berakna_bolan(
+                        las_exakt_tal(lanebelopp, "lånebelopp"),
+                        las_exakt_tal(arsprocent, "årsränta"),
+                        las_exakt_tal(antal_ar, "löptid"),
+                    )
+                    bolanresultat = st.columns(2)
+                    bolanresultat[0].metric(
+                        "Månadsbetalning", formatera_kronor(manadsbetalning)
+                    )
+                    bolanresultat[1].metric(
+                        "Total ränta", formatera_kronor(total_ranta)
+                    )
+                    with st.expander("Visa exakt månadsbetalning som bråk"):
+                        st.code(
+                            f"{manadsbetalning.numerator}/"
+                            f"{manadsbetalning.denominator} kr"
+                        )
+                except ValueError as exc:
+                    st.error(str(exc))
+        else:
+            kategori = st.selectbox(
+                "Enhetstyp", list(ENHETSFAKTORER), key="exact_unit_category"
+            )
+            enhetskolumner = st.columns(3)
+            with enhetskolumner[0]:
+                enhetsvarde = st.text_input("Värde", key="exact_unit_value")
+            with enhetskolumner[1]:
+                fran_enhet = st.selectbox(
+                    "Från", list(ENHETSFAKTORER[kategori]), key="exact_unit_from"
+                )
+            with enhetskolumner[2]:
+                till_enhet = st.selectbox(
+                    "Till", list(ENHETSFAKTORER[kategori]), key="exact_unit_to"
+                )
+            if st.button("Konvertera", key="exact_unit_calculate"):
+                try:
+                    resultat = konvertera_enhet(
+                        las_exakt_tal(enhetsvarde, "värde"),
+                        kategori,
+                        fran_enhet,
+                        till_enhet,
+                    )
+                    st.metric(
+                        f"Resultat ({till_enhet})", formatera_exakt(resultat)
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+
 if active_view == "coach":
     st.subheader("Din AI-coach")
+    uppspelningsknappar_i_den_har_korningen = set()
     ai_uppladdade_filer = st.file_uploader(
         "📎 Bifoga skärmdump, kvitto, flygpris eller problem",
         type=["jpg", "jpeg", "png", "webp"],
@@ -1578,12 +1805,45 @@ if active_view == "coach":
         key="ai_coach_image_uploader",
         help="Gemini analyserar bilderna direkt tillsammans med din fråga.",
     )
-    if ai_uppladdade_filer:
-        st.caption(
-            "Bifogade bilder: " + ", ".join(fil.name for fil in ai_uppladdade_filer)
+    for bildindex, bildfil in enumerate(ai_uppladdade_filer or []):
+        st.image(
+            bildfil.getvalue(),
+            caption=bildfil.name,
+            use_container_width=True,
         )
+        bildatgarder = st.columns(3)
+        bildfragor = [
+            (
+                "🔍 Förklara & Sammanfatta bilden",
+                "Förklara vad bilden visar och sammanfatta dess viktigaste innehåll.",
+            ),
+            (
+                "🇸🇪 Översätt all text i bilden till svenska",
+                "Läs av all synlig text i bilden och översätt den till svenska. "
+                "Bevara ordning, siffror och betydelse.",
+            ),
+            (
+                "⚠️ Hitta dolda fel, avgifter eller fällor",
+                "Granska bilden efter dolda fel, avgifter, oväntade villkor, "
+                "varningssignaler eller fällor. Peka ut vad som syns och vad "
+                "som behöver kontrolleras.",
+            ),
+        ]
+        for atgardsindex, (etikett, bildfraga) in enumerate(bildfragor):
+            if bildatgarder[atgardsindex].button(
+                etikett,
+                key=f"ai_image_action_{bildindex}_{atgardsindex}",
+            ):
+                st.session_state["coach_pending_image_action"] = (
+                    bildindex,
+                    bildfraga,
+                )
 
-    def skicka_ai_coach_meddelande(anvandarinmatning):
+    def skicka_ai_coach_meddelande(
+        anvandarinmatning,
+        bildfiler=None,
+        inkludera_valvsbilder=True,
+    ):
         st.session_state.ai_chat_history.append(
             {"role": "user", "content": anvandarinmatning}
         )
@@ -1609,6 +1869,9 @@ if active_view == "coach":
         with st.chat_message("assistant"):
             with st.spinner("Formulerar ett svar..."):
                 try:
+                    filer_att_analysera = (
+                        ai_uppladdade_filer if bildfiler is None else bildfiler
+                    )
                     konversation = "\n\n".join(
                         f"{'Användare' if item['role'] == 'user' else 'Coach'}: "
                         f"{item['content']}"
@@ -1629,23 +1892,17 @@ if active_view == "coach":
                         if deltext.split(":\n", 1)[1].strip()
                     )
                     bildunderlag = ""
-                    if ai_uppladdade_filer:
+                    if filer_att_analysera:
                         bildunderlag = (
                             "\n\nUPPLADDADE BILDER: "
-                            + ", ".join(fil.name for fil in ai_uppladdade_filer)
+                            + ", ".join(fil.name for fil in filer_att_analysera)
                             + "\nAnalysera bilderna tillsammans med användarens fråga."
                         )
-                    bilddelar = skapa_ai_bilddelar(ai_uppladdade_filer)
-                    bilddelar.extend(
-                        skapa_valvsbilddelar(st.session_state["saved_docs"])
-                    )
-                    if ljudfil:
-                        bildunderlag += (
-                            "\n\nRÖSTMEDDELANDE: Lyssna på det bifogade ljudet. "
-                            "Förstå användarens avsikt även vid vardagligt tal och "
-                            "svara direkt på svenska."
+                    bilddelar = skapa_ai_bilddelar(filer_att_analysera)
+                    if inkludera_valvsbilder:
+                        bilddelar.extend(
+                            skapa_valvsbilddelar(st.session_state["saved_docs"])
                         )
-                        bilddelar.append(skapa_ai_ljuddel(ljudfil))
                     lankar = skapa_direktsoklankar(anvandarinmatning)
                     svar = kor_gemini(
                         konversation
@@ -1674,6 +1931,9 @@ if active_view == "coach":
 
     def visa_uppspelning_av_svar(svar):
         answer_fingerprint = hashlib.sha256(svar.encode("utf-8")).hexdigest()
+        if answer_fingerprint in uppspelningsknappar_i_den_har_korningen:
+            return
+        uppspelningsknappar_i_den_har_korningen.add(answer_fingerprint)
         if st.session_state.get("coach_audio_fingerprint") != answer_fingerprint:
             st.session_state["coach_audio_fingerprint"] = answer_fingerprint
             st.session_state["coach_audio_data"] = None
@@ -1695,6 +1955,17 @@ if active_view == "coach":
             and st.session_state.get("coach_audio_fingerprint") == answer_fingerprint
         ):
             st.audio(st.session_state["coach_audio_data"], format="audio/mpeg")
+
+    pending_image_action = st.session_state.pop(
+        "coach_pending_image_action", None
+    )
+    if pending_image_action:
+        bildindex, bildfraga = pending_image_action
+        skicka_ai_coach_meddelande(
+            bildfraga,
+            bildfiler=[ai_uppladdade_filer[bildindex]],
+            inkludera_valvsbilder=False,
+        )
 
     latest_assistant = next(
         (
