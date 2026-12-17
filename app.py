@@ -177,7 +177,7 @@ def hamta_api_nyckel():
         return os.getenv("GEMINI_API_KEY", "")
 
 
-def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-2.5-flash"):
+def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-3.5-flash-lite"):
     api_nyckel = hamta_api_nyckel()
     if not api_nyckel:
         raise RuntimeError(
@@ -199,17 +199,7 @@ def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-2.5-flash"):
         "safety_settings": safety_settings,
     }
 
-    try:
-        google_search_tool = genai.types.Tool.from_google_search_retrieval()
-        modellparametrar["tools"] = [google_search_tool]
-        return genai.GenerativeModel(**modellparametrar)
-    except Exception:
-        try:
-            modellparametrar["tools"] = [{"google_search_retrieval": {}}]
-            return genai.GenerativeModel(**modellparametrar)
-        except Exception:
-            modellparametrar.pop("tools", None)
-            return genai.GenerativeModel(**modellparametrar)
+    return genai.GenerativeModel(**modellparametrar)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -419,7 +409,11 @@ def formattera_marknadsunderlag(resultat, mode):
 def kor_gemini(prompt, systeminstruktion=None, bilder=None):
     content = [prompt, *(bilder or [])]
     senaste_fel = None
-    for modellnamn in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
+    for modellnamn in (
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash-lite",
+    ):
         try:
             model = hamta_ai_modell(systeminstruktion, modellnamn)
             response = model.generate_content(content)
@@ -429,7 +423,7 @@ def kor_gemini(prompt, systeminstruktion=None, bilder=None):
         except Exception as exc:
             senaste_fel = exc
     raise RuntimeError(
-        f"Båda Gemini-modellerna misslyckades. Senaste fel: {senaste_fel}"
+        f"Alla Gemini-modellerna misslyckades. Senaste fel: {senaste_fel}"
     )
 
 
@@ -1015,7 +1009,7 @@ with tab_legal:
 with tab_travel:
    st.subheader("Smart vardags- och prissökning")
    st.caption(
-       "Analysera resor och vardagsköp med Google Search-grounding där det stöds."
+       "Analysera resor och vardagsköp. Verifiera aktuella priser via direktsöklänkarna."
    )
    reslager = st.radio(
        "Välj sökläge",
@@ -1080,17 +1074,17 @@ with tab_travel:
                    f"RUTT: {med_från.strip()} till {med_till.strip()}\n"
                    f"UNGEFÄRLIGA DATUM: {med_datum.strip() or 'Flexibelt'}\n"
                    f"ANTAL RESENÄRER: {antal}\n"
-                   "Gör en konkret, svensk reseanalys. Sök aktuella flygpriser och "
-                   "alternativa rutter om Google Search-grounding fungerar. Ta med:\n"
+                   "Gör en konkret, svensk reseanalys utifrån allmän kunskap. Du har "
+                   "inte tillgång till direktsökning här: hänvisa till direktsöklänkarna "
+                   "för aktuella priser och hitta aldrig på sökträffar. Ta med:\n"
                    "1. Billigaste rimliga flygbolag och rutter för exakt routen.\n"
                    "2. Om direktflyg eller mellanlandning brukar spara tydliga tusenlappar.\n"
                    "3. Vilken veckodag som brukar vara billigast att flyga och boka.\n"
                    "4. Dolda avgifter att kontrollera: bagage, säte, betalningsavgift, "
                    "ombokning och återbetalning.\n"
                    "5. Rekommenderad bokningsstrategi i praktisk nummerordning.\n"
-                   "Ange om priset är ungefärligt och skilj tydligt på faktiska sökträffar "
-                   "och allmän prisriktning. Hitta aldrig på fakta: säg när uppgifter saknas "
-                   "i stället för att hitta på dem."
+                   "Skilj tydligt på allmän prisriktning och uppgifter som användaren "
+                   "själv har lämnat. Säg när uppgifter saknas i stället för att hitta på dem."
                )
                try:
                    with st.spinner("Jämför rutter, flygbolag och bokningsknep..."):
@@ -1137,8 +1131,9 @@ with tab_travel:
                prompt = (
                    f"DAGENS DATUM: {dt.date.today().isoformat()}\n"
                    f"VAD ANVÄNDAREN UNDERSÖKER:\n{produkt.strip() or '(Se bifogade bilder)'}\n"
-                   "Granska prisvärdheten och sök efter aktuella billigare alternativ "
-                   "via Google Search-grounding om det stöds. Gör följande:\n"
+                   "Granska prisvärdheten utifrån användarens uppgifter och bilder. Du har "
+                   "inte tillgång till direktsökning här: hänvisa till prisjämförelselänkarna "
+                   "för aktuella alternativ och hitta aldrig på priser. Gör följande:\n"
                    "1. Bedöm om priset är bra, normalt, dyrt eller en lockpris.\n"
                    "2. Nämn dolda avgifter, bindningstider, frakt, försäkringar, "
                    "påslag, återbetalningsvillkor och andra fällor.\n"
