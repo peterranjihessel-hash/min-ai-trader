@@ -7,3 +7,5 @@ python-docx
 pypdf
 Pillow
 gTTS
+duckduckgo-search
+requests
