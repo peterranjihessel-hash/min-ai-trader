@@ -137,7 +137,9 @@ with tab1:
             st.warning("Lägg in din GEMINI_API_KEY under Secrets för att aktivera AI-svaren.")
         else:
             with st.spinner("Analyserar marknaden..."):
-                model = genai.GenerativeModel("gemini-2.5-flash")
+                 model = genai.GenerativeModel("gemini-3.5-flash-lite")
+
+
                 prompt = (
                     "Du är en erfaren svensk och europeisk aktieanalytiker och tradingcoach. "
                     "Ge balanserad analys, lyft fram risker och vad användaren bör undersöka. "
