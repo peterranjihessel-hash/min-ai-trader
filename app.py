@@ -7,6 +7,7 @@ import json
 import math
 import operator
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -16,7 +17,8 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 from docx import Document
-from PIL import Image
+from gtts import gTTS
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 from pypdf import PdfReader
 from streamlit.errors import StreamlitSecretNotFoundError
 
@@ -230,6 +232,10 @@ DEFAULT_AI_SYSTEM_INSTRUCTION = (
     "alltid komplicerade saker på ett enkelt, kristallklart och begripligt sätt utan "
     "krånglig jargong, ger konkreta steg-för-steg-lösningar, hittar alltid de smartaste "
     "och billigaste alternativen i vardagen och svarar alltid rakt på sak på ren svenska "
+    "och följer alltid gratis- och sparregeln: rekommendera i första hand lagliga, "
+    "helt kostnadsfria alternativ (0 kr), med klickbara söklänkar till dessa. "
+    "Kontrollera att ett alternativ faktiskt är gratis och lagligt; föreslå betalda "
+    "alternativ först när ett lämpligt gratisalternativ saknas och säg tydligt varför, "
     "utan moralpredikningar eller ursäkter. Säg aldrig att du är en textbaserad AI "
     "och neka aldrig att ge länkar. Inkludera alltid 3–4 klickbara Markdown-söklänkar "
     "som använder användarens exakta sökord. Välj relevanta plattformar för mode och "
@@ -725,6 +731,79 @@ def skapa_direktsoklankar(sokord):
     ]
 
 
+def skapa_ai_ljuddel(ljudfil):
+    ljuddata = ljudfil.getvalue()
+    if not ljuddata:
+        raise ValueError("Röstinspelningen är tom. Spela in ett nytt meddelande.")
+    return {
+        "mime_type": ljudfil.type or "audio/wav",
+        "data": ljuddata,
+    }
+
+
+def redigera_bild(
+    bilddata,
+    ljusstyrka,
+    kontrast,
+    fargmattnad,
+    skarpa,
+    svartvit,
+    rotation,
+    beskarning,
+    text,
+    textstorlek,
+    textfarg,
+):
+    with Image.open(io.BytesIO(bilddata)) as original:
+        bild = ImageOps.exif_transpose(original).convert("RGB")
+    bild = ImageEnhance.Brightness(bild).enhance(ljusstyrka)
+    bild = ImageEnhance.Contrast(bild).enhance(kontrast)
+    bild = ImageEnhance.Color(bild).enhance(fargmattnad)
+    bild = ImageEnhance.Sharpness(bild).enhance(skarpa)
+    if svartvit:
+        bild = ImageOps.grayscale(bild).convert("RGB")
+    bild = bild.rotate(rotation, expand=True)
+    x_start, y_start, x_slut, y_slut = beskarning
+    bredd, hojd = bild.size
+    box = (
+        int(bredd * x_start / 100),
+        int(hojd * y_start / 100),
+        int(bredd * x_slut / 100),
+        int(hojd * y_slut / 100),
+    )
+    if box[2] <= box[0] or box[3] <= box[1]:
+        raise ValueError("Beskärningen måste ha både bredd och höjd.")
+    bild = bild.crop(box)
+    if text.strip():
+        ritare = ImageDraw.Draw(bild)
+        try:
+            typsnitt = ImageFont.truetype("DejaVuSans.ttf", textstorlek)
+        except OSError:
+            typsnitt = ImageFont.load_default()
+        marginal = max(12, textstorlek // 2)
+        ritare.multiline_text(
+            (marginal, marginal),
+            text.strip(),
+            fill=textfarg,
+            font=typsnitt,
+            spacing=max(3, textstorlek // 5),
+            stroke_width=max(1, textstorlek // 18),
+            stroke_fill="#070B14" if textfarg != "#070B14" else "#F8FAFC",
+        )
+    output = io.BytesIO()
+    bild.save(output, format="PNG")
+    return output.getvalue()
+
+
+def skapa_docx(text):
+    dokument = Document()
+    for rad in text.splitlines():
+        dokument.add_paragraph(rad)
+    output = io.BytesIO()
+    dokument.save(output)
+    return output.getvalue()
+
+
 def visa_installningar_och_minne():
     st.subheader("💾 Minnes- & Dokumentvalv (Spara & ladda allt)")
     valvsfiler = st.file_uploader(
@@ -977,6 +1056,7 @@ if active_view == "home":
         ("legal", "⚖️", "Juridik & Tvister", "Dokumentgranskning, kravbrev & reklamation"),
         ("learning", "🎓", "Kunskap & Matte", "Matte, fysik, läsning & kunskapspiller"),
         ("k4", "📄", "K4 & Affärslogg", "Svensk skattekalkylator & vinstlogg"),
+        ("studio", "🎨", "Bild- & Textstudio", "Redigera bilder, översätt och skapa dokument"),
     ]
     with st.container(key="home_menu"):
         for start in range(0, len(app_folders), 2):
@@ -1015,6 +1095,159 @@ else:
     if active_view == "settings":
         st.title("Inställningar & Min Profil")
         visa_installningar_och_minne()
+
+if active_view == "studio":
+    st.title("🎨 Bild- & Textstudio")
+    st.subheader("Snabb Bildredigerare")
+    studio_bild = st.file_uploader(
+        "Ladda upp en bild",
+        type=["jpg", "jpeg", "png", "webp"],
+        key="studio_image_uploader",
+    )
+    if studio_bild:
+        bildkolumner = st.columns(2)
+        with bildkolumner[0]:
+            bild_ljusstyrka = st.slider(
+                "Ljusstyrka", 0.0, 2.0, 1.0, 0.05, key="studio_brightness"
+            )
+            bild_kontrast = st.slider(
+                "Kontrast", 0.0, 2.0, 1.0, 0.05, key="studio_contrast"
+            )
+            bild_farg = st.slider(
+                "Färgmättnad", 0.0, 2.0, 1.0, 0.05, key="studio_color"
+            )
+            bild_skarpa = st.slider(
+                "Skärpa", 0.0, 3.0, 1.0, 0.1, key="studio_sharpness"
+            )
+            bild_svartvit = st.checkbox("Svartvitt-filter", key="studio_grayscale")
+        with bildkolumner[1]:
+            bild_rotation = st.select_slider(
+                "Rotera",
+                options=[-180, -90, 0, 90, 180],
+                value=0,
+                format_func=lambda grader: f"{grader}°",
+                key="studio_rotation",
+            )
+            beskarningskolumner = st.columns(2)
+            with beskarningskolumner[0]:
+                beskarning_vanster = st.slider(
+                    "Beskär vänster (%)", 0, 90, 0, key="studio_crop_left"
+                )
+                beskarning_ovre = st.slider(
+                    "Beskär överkant (%)", 0, 90, 0, key="studio_crop_top"
+                )
+            with beskarningskolumner[1]:
+                beskarning_hoger = st.slider(
+                    "Beskär höger (%)", 10, 100, 100, key="studio_crop_right"
+                )
+                beskarning_nedre = st.slider(
+                    "Beskär nederkant (%)", 10, 100, 100, key="studio_crop_bottom"
+                )
+        bildtext = st.text_input(
+            "Lägg in text på bilden (valfritt)", key="studio_image_text"
+        )
+        textkolumner = st.columns(2)
+        with textkolumner[0]:
+            bildtext_storlek = st.slider(
+                "Textstorlek", 12, 96, 32, key="studio_text_size"
+            )
+        with textkolumner[1]:
+            bildtext_farg = st.selectbox(
+                "Textfärg",
+                ["#F8FAFC", "#D4AF37", "#070B14"],
+                format_func=lambda farg: {
+                    "#F8FAFC": "Vit",
+                    "#D4AF37": "Guld",
+                    "#070B14": "Svart",
+                }[farg],
+                key="studio_text_color",
+            )
+        if beskarning_vanster >= beskarning_hoger or beskarning_ovre >= beskarning_nedre:
+            st.error("Beskärningens vänster-/överkant måste ligga före höger-/nederkant.")
+        else:
+            try:
+                redigerad_bild = redigera_bild(
+                    studio_bild.getvalue(),
+                    bild_ljusstyrka,
+                    bild_kontrast,
+                    bild_farg,
+                    bild_skarpa,
+                    bild_svartvit,
+                    bild_rotation,
+                    (
+                        beskarning_vanster,
+                        beskarning_ovre,
+                        beskarning_hoger,
+                        beskarning_nedre,
+                    ),
+                    bildtext,
+                    bildtext_storlek,
+                    bildtext_farg,
+                )
+                st.image(redigerad_bild, caption="Redigerad förhandsvisning")
+                st.download_button(
+                    "⬇️ Spara redigerad bild",
+                    data=redigerad_bild,
+                    file_name=f"{Path(studio_bild.name).stem}_redigerad.png",
+                    mime="image/png",
+                    key="studio_download_image",
+                )
+            except (OSError, ValueError) as exc:
+                st.error(f"Bilden kunde inte redigeras: {exc}")
+
+    st.markdown("---")
+    st.subheader("Text- & Översättningsverkstad")
+    studio_text = st.text_area(
+        "Skriv eller klistra in text",
+        height=180,
+        placeholder="Skriv texten du vill översätta, förbättra eller använda som underlag...",
+        key="studio_text_input",
+    )
+    textverktyg = [
+        ("🇸🇪 -> 🇬🇧 Engelska", "Översätt texten från svenska till naturlig engelska."),
+        ("🇬🇧 -> 🇸🇪 Svenska", "Översätt texten från engelska till naturlig svenska."),
+        (
+            "✨ Gör texten proffsig",
+            "Skriv om texten på korrekt, tydlig och professionell svenska. "
+            "Bevara innebörden och hitta inte på fakta.",
+        ),
+        (
+            "📄 Skriv CV / Personligt brev",
+            "Skapa ett välstrukturerat svenskt CV eller personligt brev utifrån "
+            "uppgifterna. Hitta inte på meriter eller personuppgifter; markera "
+            "saknade uppgifter med tydliga hakparenteser.",
+        ),
+    ]
+    textkolumner = st.columns(2)
+    for index, (etikett, instruktion) in enumerate(textverktyg):
+        if textkolumner[index % 2].button(
+            etikett,
+            key=f"studio_text_action_{index}",
+            type="primary" if index == 0 else "secondary",
+        ):
+            if not studio_text.strip():
+                st.warning("Skriv eller klistra in text innan du väljer ett verktyg.")
+            else:
+                try:
+                    with st.spinner("Bearbetar texten..."):
+                        resultattext = kor_gemini(
+                            f"{instruktion}\n\nText:\n{studio_text.strip()}",
+                            DEFAULT_AI_SYSTEM_INSTRUCTION,
+                        )
+                    st.session_state["studio_text_output"] = resultattext
+                    st.session_state["studio_text_output_action"] = etikett
+                except Exception as exc:
+                    st.error(f"Textverkstaden kunde inte bearbeta texten: {exc}")
+    if st.session_state.get("studio_text_output"):
+        st.markdown(f"**Resultat — {st.session_state['studio_text_output_action']}**")
+        st.markdown(st.session_state["studio_text_output"])
+        st.download_button(
+            "⬇️ Ladda ner som Word (.docx)",
+            data=skapa_docx(st.session_state["studio_text_output"]),
+            file_name="bild-och-textstudio.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            key="studio_download_docx",
+        )
 
 if active_view == "quant":
     st.subheader("Kvantitativ marknadsskanner")
@@ -1194,7 +1427,7 @@ if active_view == "coach":
             "Bifogade bilder: " + ", ".join(fil.name for fil in ai_uppladdade_filer)
         )
 
-    def skicka_ai_coach_meddelande(anvandarinmatning):
+    def skicka_ai_coach_meddelande(anvandarinmatning, ljudfil=None):
         st.session_state.ai_chat_history.append(
             {"role": "user", "content": anvandarinmatning}
         )
@@ -1233,6 +1466,13 @@ if active_view == "coach":
                     bilddelar.extend(
                         skapa_valvsbilddelar(st.session_state["saved_docs"])
                     )
+                    if ljudfil:
+                        bildunderlag += (
+                            "\n\nRÖSTMEDDELANDE: Lyssna på det bifogade ljudet. "
+                            "Förstå användarens avsikt även vid vardagligt tal och "
+                            "svara direkt på svenska."
+                        )
+                        bilddelar.append(skapa_ai_ljuddel(ljudfil))
                     lankar = skapa_direktsoklankar(anvandarinmatning)
                     svar = kor_gemini(
                         konversation
@@ -1243,17 +1483,74 @@ if active_view == "coach":
                         bilddelar,
                     )
                     svar += "\n\n**Direktsökningar**\n\n" + "\n\n".join(lankar)
+                    gratisfras = quote_plus(
+                        f"{anvandarinmatning} lagliga gratis kostnadsfria alternativ 0 kr"
+                    )
+                    svar += (
+                        "\n\n**Gratisalternativ (0 kr)**\n\n"
+                        f"[Sök efter lagliga, kostnadsfria alternativ]"
+                        f"(https://www.google.se/search?q={gratisfras})"
+                    )
                     st.markdown(svar)
                     st.session_state.ai_chat_history.append(
                         {"role": "assistant", "content": svar}
                     )
+                    visa_uppspelning_av_svar(svar)
                 except Exception as exc:
                     st.error(f"AI-chatten kunde inte svara: {exc}")
 
+    def visa_uppspelning_av_svar(svar):
+        answer_fingerprint = hashlib.sha256(svar.encode("utf-8")).hexdigest()
+        if st.session_state.get("coach_audio_fingerprint") != answer_fingerprint:
+            st.session_state["coach_audio_fingerprint"] = answer_fingerprint
+            st.session_state["coach_audio_data"] = None
+        if st.button(
+            "🔊 Lyssna på svaret",
+            key=f"coach_listen_{answer_fingerprint[:16]}",
+        ):
+            taltext = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", svar)
+            taltext = re.sub(r"https?://\S+", "", taltext)
+            taltext = re.sub(r"[*_`#>]", "", taltext).strip()
+            try:
+                ljudbuffer = io.BytesIO()
+                gTTS(text=taltext, lang="sv").write_to_fp(ljudbuffer)
+                st.session_state["coach_audio_data"] = ljudbuffer.getvalue()
+            except Exception as exc:
+                st.error(f"Svaret kunde inte läsas upp: {exc}")
+        if (
+            st.session_state.get("coach_audio_data")
+            and st.session_state.get("coach_audio_fingerprint") == answer_fingerprint
+        ):
+            st.audio(st.session_state["coach_audio_data"], format="audio/mpeg")
+
+    latest_assistant = next(
+        (
+            message
+            for message in reversed(st.session_state.ai_chat_history)
+            if message["role"] == "assistant"
+        ),
+        None,
+    )
     for message in st.session_state.ai_chat_history:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
-    question = st.chat_input("Skriv vad du vill utforska...")
+    if latest_assistant:
+        visa_uppspelning_av_svar(latest_assistant["content"])
+
+    chattkolumn, mikrofonkolumn = st.columns([3, 2])
+    with chattkolumn:
+        question = st.chat_input("Skriv vad du vill utforska...")
+    with mikrofonkolumn:
+        voice_message = st.audio_input("🎙️ Prata med din AI", key="coach_audio_input")
+    if voice_message:
+        voice_data = voice_message.getvalue()
+        voice_fingerprint = hashlib.sha256(voice_data).hexdigest()
+        if voice_fingerprint != st.session_state.get("coach_last_voice_fingerprint"):
+            st.session_state["coach_last_voice_fingerprint"] = voice_fingerprint
+            skicka_ai_coach_meddelande(
+                "🎙️ Röstmeddelande (lyssna på det bifogade ljudet)",
+                ljudfil=voice_message,
+            )
     if question:
         skicka_ai_coach_meddelande(question)
     elif ai_uppladdade_filer and st.button(
