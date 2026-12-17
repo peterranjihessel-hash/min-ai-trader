@@ -140,7 +140,7 @@ with tab1:
                  model = genai.GenerativeModel("gemini-3.5-flash-lite")
 
 
-                prompt = (
+                 prompt = (
                     "Du är en erfaren svensk och europeisk aktieanalytiker och tradingcoach. "
                     "Ge balanserad analys, lyft fram risker och vad användaren bör undersöka. "
                     "Var tydlig med osäkerhet och att detta inte är personlig finansiell rådgivning. "
