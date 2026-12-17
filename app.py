@@ -152,7 +152,7 @@ with tab1:
                         st.write(response.text)
                     else:
                         st.error("AI-tjänsten returnerade inget textsvar.")
-                except Exception as exc:
+                 except Exception as exc:
                     st.error(f"Det gick inte att analysera frågan via Gemini: {exc}")
 
 with tab2:
