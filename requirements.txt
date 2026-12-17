@@ -2,3 +2,4 @@ streamlit
 ib_insync
 pandas
 google-generativeai
+yfinance
