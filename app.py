@@ -101,18 +101,29 @@ st.markdown(
 LOG_FILE = Path(__file__).with_name("transaktionslogg_k4.csv")
 LOG_COLUMNS = ["Datum", "Aktie", "Typ", "Antal", "Pris_SEK"]
 TICKERS = [
-    ("Volvo B", "VOLV-B.ST", "Sverige", "SEK"),
-    ("Investor B", "INVE-B.ST", "Sverige", "SEK"),
-    ("Handelsbanken A", "SHB-A.ST", "Sverige", "SEK"),
-    ("Assa Abloy B", "ASSA-B.ST", "Sverige", "SEK"),
-    ("Ericsson B", "ERIC-B.ST", "Sverige", "SEK"),
-    ("Atlas Copco A", "ATCO-A.ST", "Sverige", "SEK"),
-    ("Evolution", "EVO.ST", "Sverige", "SEK"),
-    ("SAP", "SAP.DE", "Europa", "EUR"),
-    ("ASML", "ASML.AS", "Europa", "EUR"),
-    ("Novo Nordisk B", "NOVO-B.CO", "Europa", "DKK"),
-    ("Microsoft", "MSFT", "Globalt", "USD"),
-    ("Nvidia", "NVDA", "Globalt", "USD"),
+    ("Volvo B", "VOLV-B.ST", "Sverige", "SEK", "Aktie"),
+    ("Investor B", "INVE-B.ST", "Sverige", "SEK", "Aktie"),
+    ("Handelsbanken A", "SHB-A.ST", "Sverige", "SEK", "Aktie"),
+    ("Assa Abloy B", "ASSA-B.ST", "Sverige", "SEK", "Aktie"),
+    ("Ericsson B", "ERIC-B.ST", "Sverige", "SEK", "Aktie"),
+    ("Atlas Copco A", "ATCO-A.ST", "Sverige", "SEK", "Aktie"),
+    ("Evolution", "EVO.ST", "Sverige", "SEK", "Aktie"),
+    ("SAP", "SAP.DE", "Europa", "EUR", "Aktie"),
+    ("ASML", "ASML.AS", "Europa", "EUR", "Aktie"),
+    ("Novo Nordisk B", "NOVO-B.CO", "Europa", "DKK", "Aktie"),
+    ("Microsoft", "MSFT", "Globalt", "USD", "Aktie"),
+    ("Nvidia", "NVDA", "Globalt", "USD", "Aktie"),
+    ("OMXS30-index", "^OMX", "Sverige", "SEK", "Index"),
+    ("SPDR S&P 500 ETF", "SPY", "USA", "USD", "ETF"),
+    ("iShares Core MSCI World UCITS ETF", "EUNL.DE", "Globalt", "EUR", "ETF"),
+    (
+        "Vanguard FTSE All-World High Dividend Yield UCITS ETF",
+        "VGWD.DE",
+        "Globalt",
+        "EUR",
+        "ETF",
+    ),
+    ("SPDR Gold Shares", "GLD", "Guld", "USD", "ETF"),
 ]
 SCANNER_MODES = [
     "⚡ Statistisk Vändning (Z-Score & Mean Reversion)",
@@ -300,14 +311,14 @@ def berakna_tradingstatistik(data, mode):
 def kor_quantanalys(mode):
     resultat = []
     misslyckade = []
-    for namn, symbol, marknad, valuta in TICKERS:
+    for namn, symbol, marknad, valuta, tillgangstyp in TICKERS:
         try:
             data = hamta_ett_arsdata(symbol)
             if data.empty:
                 misslyckade.append(f"{symbol}: ingen historik")
                 continue
             statistik = berakna_tradingstatistik(data, mode)
-            if "Kvalitetsmaskin" in mode:
+            if "Kvalitetsmaskin" in mode and tillgangstyp == "Aktie":
                 try:
                     quality = hamta_kvalitetsdata(symbol)
                 except Exception:
@@ -336,6 +347,7 @@ def kor_quantanalys(mode):
                     "Ticker": symbol,
                     "Marknad": marknad,
                     "Valuta": valuta,
+                    "Tillgångstyp": tillgangstyp,
                     **{key: value for key, value in statistik.items() if key != "indikatorer"},
                 }
             )
@@ -353,7 +365,7 @@ def formattera_marknadsunderlag(resultat, mode):
         ["traff", "risk_reward"], ascending=[False, False]
     )
     kolumner = [
-        "Bolag", "Ticker", "Marknad", "Valuta", "kurs", "zscore", "rsi", "ma50",
+        "Bolag", "Ticker", "Tillgångstyp", "Marknad", "Valuta", "kurs", "zscore", "rsi", "ma50",
         "ma200", "atr", "traff", "antal_signal", "kopzon_lag",
         "kopzon_hog", "stop", "mal", "risk_reward", "halv_kelly",
     ]
@@ -364,7 +376,7 @@ def formattera_marknadsunderlag(resultat, mode):
         f"Strategiläge: {mode}\n"
         "Data är historiska dagskurser, inte realtidskurser. Träffsäkerhet är "
         "andel positiva 20-handelsdagarsutfall bland historiska signaler.\n"
-        + frame[kolumner].head(6).to_string(index=False, float_format=lambda x: f"{x:.3f}")
+        + frame[kolumner].to_string(index=False, float_format=lambda x: f"{x:.3f}")
     )
 
 
@@ -494,8 +506,8 @@ tab_quant, tab_knowledge, tab_chat, tab_k4 = st.tabs(
 with tab_quant:
     st.subheader("Kvantitativ marknadsskanner")
     st.caption(
-        "Ett års historik från Yahoo Finance · 20-dagars framåtblick i backtestet. "
-        "Modellnivåer är beräkningar, inte prognoser."
+        "Senaste tillgängliga dagsdata från Yahoo Finance (cache 15 min) · "
+        "20-dagars framåtblick i backtestet. Modellnivåer är beräkningar, inte prognoser."
     )
     st.session_state.setdefault("scanner_mode", SCANNER_MODES[0])
     mode_columns = st.columns(3)
@@ -525,7 +537,7 @@ with tab_quant:
             )
             view = table[
                 [
-                    "Bolag", "Ticker", "Valuta", "kurs", "zscore", "rsi", "ma50", "ma200",
+                    "Bolag", "Ticker", "Tillgångstyp", "Valuta", "kurs", "zscore", "rsi", "ma50", "ma200",
                     "atr", "traff", "kopzon_lag", "kopzon_hog", "stop", "mal",
                     "risk_reward", "halv_kelly",
                 ]
@@ -565,13 +577,19 @@ with tab_quant:
             )
             prompt = (
                 "Analysera följande marknadsdata strikt på svenska. Inled med "
-                "en kort handlingsplan och ge varje kandidat en av dessa "
+                "en kort handlingsplan. Ge varje kandidat en av dessa "
                 "indikatorbaserade statusetiketter: 🟢 STARK KÖPSIGNAL, "
                 "🟡 AVVAKTA eller 🔴 SÄLJ / TA VINST. Motivera varje etikett "
                 "med Z-Score, RSI, trend, risk/reward och backtestunderlag. "
+                "Jämför tillgångstyperna separat och ange den starkaste aktien "
+                "respektive starkaste fonden/ETF:en eller indexet för dagens "
+                "senast tillgängliga dagsdata. Ge bara en stark köpsignal när "
+                "indikatorerna och risk/reward ger stöd; säg tydligt att ingen "
+                "kandidat kvalificerar sig om så är fallet. "
                 "Hitta inte på nyheter eller fundamenta. Påpeka uttryckligen "
-                "när historik eller signalantal är otillräckligt. "
-                "Datan är inte en garanti för framtida utfall.\n\n"
+                "när historik eller signalantal är otillräckligt. Detta är "
+                "statistisk information, inte personlig finansiell rådgivning "
+                "eller en garanti för framtida utfall.\n\n"
                 + formattera_marknadsunderlag(records, selected_mode)
             )
             if st.button("Skapa AI-handlingsplan", key="quant_ai"):
