@@ -313,6 +313,21 @@ TICKERS = [
     ),
     ("SPDR Gold Shares", "GLD", "Guld", "USD", "ETF"),
 ]
+FACTOR_SCAN_UNIVERSE = [
+    ("Volvo B", "VOLV-B.ST"),
+    ("Investor B", "INVE-B.ST"),
+    ("Saab B", "SAAB-B.ST"),
+    ("Atlas Copco A", "ATCO-A.ST"),
+    ("AstraZeneca", "AZN.ST"),
+    ("Ericsson B", "ERIC-B.ST"),
+    ("H&M B", "HM-B.ST"),
+    ("Nvidia", "NVDA"),
+    ("Microsoft", "MSFT"),
+    ("Apple", "AAPL"),
+    ("Amazon", "AMZN"),
+    ("SPDR S&P 500 ETF", "SPY"),
+    ("iShares MSCI Sweden ETF", "EWD"),
+]
 SCANNER_MODES = [
     "⚡ Statistisk Vändning (Z-Score & Mean Reversion)",
     "🚀 Institutionellt Flöde (Momentum & Trend)",
@@ -420,6 +435,132 @@ def hamta_kvalitetsdata(symbol):
         if isinstance(info.get("debtToEquity"), (int, float))
         else np.nan,
     }
+
+
+def _tal_eller_none(value):
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def berakna_faktoranalys(symbol):
+    data = hamta_ett_arsdata(symbol)
+    if data.empty or "Close" not in data:
+        raise ValueError("Ingen användbar kurshistorik hittades.")
+
+    close = pd.to_numeric(data["Close"], errors="coerce").dropna()
+    if close.empty:
+        raise ValueError("Kurshistoriken saknar giltiga stängningskurser.")
+
+    senaste = float(close.iloc[-1])
+    momentum = (
+        float((senaste / close.iloc[-127] - 1) * 100)
+        if len(close) >= 127 and close.iloc[-127] != 0
+        else None
+    )
+    zscore = None
+    if len(close) >= 20:
+        std20 = float(close.iloc[-20:].std(ddof=0))
+        if std20 > 0:
+            zscore = float((senaste - close.iloc[-20:].mean()) / std20)
+
+    rsi = None
+    if len(close) >= 15:
+        changes = close.diff()
+        gains = changes.clip(lower=0).ewm(alpha=1 / 14, min_periods=14).mean()
+        losses = -changes.clip(upper=0).ewm(alpha=1 / 14, min_periods=14).mean()
+        average_gain = _tal_eller_none(gains.iloc[-1])
+        average_loss = _tal_eller_none(losses.iloc[-1])
+        if average_gain is not None and average_loss is not None:
+            rsi = (
+                50.0
+                if average_loss == 0 and average_gain == 0
+                else 100.0
+                if average_loss == 0
+                else 0.0
+                if average_gain == 0
+                else float(100 - 100 / (1 + average_gain / average_loss))
+            )
+
+    ma200 = float(close.iloc[-200:].mean()) if len(close) >= 200 else None
+    trend = (senaste / ma200 - 1) * 100 if ma200 else None
+
+    info = {}
+    fundamentals_unavailable = False
+    try:
+        info = yf.Ticker(symbol).info or {}
+    except Exception:
+        fundamentals_unavailable = True
+    if not isinstance(info, dict):
+        info = {}
+    pe_ratio = _tal_eller_none(info.get("trailingPE"))
+    if pe_ratio is None:
+        pe_ratio = _tal_eller_none(info.get("forwardPE"))
+    profit_margin = _tal_eller_none(info.get("profitMargins"))
+    if profit_margin is not None:
+        profit_margin *= 100
+
+    factor_values = {
+        "Momentum 6 mån": (momentum, 30, lambda value: np.clip(50 + value, 0, 100)),
+        "Z-score 20 d": (zscore, 15, lambda value: np.clip(100 - abs(value) * 20, 0, 100)),
+        "RSI 14 d": (rsi, 15, lambda value: np.clip(100 - abs(value - 55) * 2, 0, 100)),
+        "Trend mot MA200": (trend, 20, lambda value: np.clip(50 + value * 2, 0, 100)),
+        "P/E": (
+            pe_ratio if pe_ratio is not None and pe_ratio > 0 else None,
+            10,
+            lambda value: np.clip(100 - max(value - 10, 0) * 2, 0, 100),
+        ),
+        "Vinstmarginal": (
+            profit_margin,
+            10,
+            lambda value: np.clip(50 + value, 0, 100),
+        ),
+    }
+    weighted_score = 0.0
+    available_weight = 0
+    for value, weight, scoring in factor_values.values():
+        if value is not None and math.isfinite(value):
+            weighted_score += float(scoring(value)) * weight
+            available_weight += weight
+    score = weighted_score / available_weight if available_weight else None
+
+    return {
+        "Ticker": symbol,
+        "Momentum 6 mån (%)": momentum,
+        "Z-score (20 d)": zscore,
+        "RSI (14 d)": rsi,
+        "Trend mot MA200 (%)": trend,
+        "P/E-tal": pe_ratio,
+        "Vinstmarginal (%)": profit_margin,
+        "Fundamentaldata": (
+            "Kunde inte hämtas"
+            if fundamentals_unavailable
+            else "Tillgängliga"
+            if pe_ratio is not None or profit_margin is not None
+            else "Saknas"
+        ),
+        "Faktorpoäng": score,
+        "Antal faktorer": sum(value is not None for value, _, _ in factor_values.values()),
+    }
+
+
+def kor_faktorscanner():
+    resultat = []
+    misslyckade = []
+    for namn, symbol in FACTOR_SCAN_UNIVERSE:
+        try:
+            resultat.append({"Bolag/fond": namn, **berakna_faktoranalys(symbol)})
+        except Exception as exc:
+            misslyckade.append(f"{symbol}: {exc}")
+    resultat.sort(
+        key=lambda record: record["Faktorpoäng"]
+        if record["Faktorpoäng"] is not None
+        else -1,
+        reverse=True,
+    )
+    return resultat, misslyckade
 
 
 def berakna_indikatorer(data):
@@ -1632,6 +1773,200 @@ if active_view == "quant":
         "Senaste tillgängliga dagsdata från Yahoo Finance (cache 15 min) · "
         "20-dagars framåtblick i backtestet. Modellnivåer är beräkningar, inte prognoser."
     )
+    st.markdown("### 🏆 Automatisk marknads-scanner")
+    st.caption(
+        "Jämför svenska och globala aktier samt ETF:er med samma faktorbaserade "
+        "modell. Saknade fond- och ETF-nyckeltal visas som N/A och påverkar inte "
+        "poängen."
+    )
+    if st.button("🏆 Scanna marknaden & rangordna matematiskt", type="primary"):
+        with st.spinner("Hämtar historik och beräknar faktorer för marknaden..."):
+            factor_records, factor_errors = kor_faktorscanner()
+            st.session_state["factor_scan_records"] = factor_records
+            st.session_state["factor_scan_errors"] = factor_errors
+            st.session_state["factor_scan_summary"] = None
+            st.session_state["factor_scan_summary_error"] = None
+            if factor_records:
+                top_candidates = [
+                    record
+                    for record in factor_records[:3]
+                    if record["Faktorpoäng"] is not None
+                ]
+                prompt = (
+                    "Sammanfatta på enkel svenska de tre kandidater med starkast "
+                    "matematiska nyckeltal ur datat nedan. Rangordna dem, förklara "
+                    "vilka mått stöder deras placering och ta upp konkreta risker "
+                    "som svag fundamentadata, överköpt RSI eller kort historik. "
+                    "Om färre än tre har en beräknad poäng, säg det tydligt. "
+                    "Hitta inte på uppgifter. Påminn uttryckligen om att historisk "
+                    "data inte garanterar framtida avkastning och att detta inte är "
+                    "personlig finansiell rådgivning.\n\n"
+                    + pd.DataFrame(top_candidates).to_string(index=False)
+                )
+                try:
+                    st.session_state["factor_scan_summary"] = kor_gemini(
+                        prompt,
+                        systeminstruktion=(
+                            "Du är en försiktig finansanalytiker. Förklara siffror "
+                            "enkelt på svenska, skilj fakta från osäkerhet och ge "
+                            "aldrig personlig investeringsrådgivning."
+                        ),
+                    )
+                except Exception as exc:
+                    st.session_state["factor_scan_summary_error"] = str(exc)
+
+    if st.session_state.get("factor_scan_records") is not None:
+        factor_records = st.session_state["factor_scan_records"]
+        if factor_records:
+            factor_table = pd.DataFrame(factor_records).rename(
+                columns={"Faktorpoäng": "Faktorpoäng / 100"}
+            )
+            numeric_columns = [
+                "Momentum 6 mån (%)",
+                "Z-score (20 d)",
+                "RSI (14 d)",
+                "Trend mot MA200 (%)",
+                "P/E-tal",
+                "Vinstmarginal (%)",
+                "Faktorpoäng / 100",
+            ]
+            for column in numeric_columns:
+                precision = 1 if column == "Faktorpoäng / 100" else 2
+                factor_table[column] = factor_table[column].map(
+                    lambda value: (
+                        f"{value:.{precision}f}" if pd.notna(value) else "N/A"
+                    )
+                )
+            st.dataframe(
+                factor_table,
+                hide_index=True,
+                width="stretch",
+            )
+            st.caption(
+                "Poängen väger momentum (30 %), Z-score (15 %), RSI (15 %), "
+                "MA200-trend (20 %), P/E (10 %) och vinstmarginal (10 %). "
+                "Poängen räknas om proportionellt när en tillgång saknar vissa mått."
+            )
+            summary = st.session_state.get("factor_scan_summary")
+            if summary:
+                st.markdown("#### Geminis sammanfattning")
+                st.markdown(summary)
+            summary_error = st.session_state.get("factor_scan_summary_error")
+            if summary_error:
+                st.warning(f"AI-sammanfattningen kunde inte hämtas: {summary_error}")
+            st.caption(
+                "Historisk data garanterar inte framtida avkastning. "
+                "Analysen är inte personlig finansiell rådgivning."
+            )
+        else:
+            st.warning("Ingen användbar historik kunde hämtas för scannerlistan.")
+        factor_errors = st.session_state.get("factor_scan_errors", [])
+        if factor_errors:
+            with st.expander(f"Tillgångar som inte kunde analyseras ({len(factor_errors)})"):
+                st.write("\n".join(factor_errors))
+
+    st.markdown("### 🔎 Djupanalys av valfri aktie eller fond")
+    with st.form("factor_single_analysis_form"):
+        analysis_symbol = st.text_input(
+            "Ticker-symbol",
+            value="VOLV-B.ST",
+            help="Skriv en ticker från Yahoo Finance, till exempel VOLV-B.ST, NVDA eller en ETF.",
+        )
+        analyze_single = st.form_submit_button(
+            "Analysera ticker med fyra analysdelar", type="primary"
+        )
+    if analyze_single:
+        symbol = analysis_symbol.strip().upper()
+        if not symbol:
+            st.error("Skriv in en ticker innan du startar analysen.")
+        else:
+            st.session_state["factor_single_analysis"] = None
+            try:
+                with st.spinner(f"Analyserar {symbol}..."):
+                    single_analysis = berakna_faktoranalys(symbol)
+                    st.session_state["factor_single_analysis"] = single_analysis
+                    st.session_state["factor_single_interpretation"] = None
+                    st.session_state["factor_single_interpretation_error"] = None
+                    prompt = (
+                        f"Tolka analysen för {symbol} på enkel, pedagogisk svenska. "
+                        "Förklara separat kvantitativa mått, tekniska signaler, "
+                        "fundamenta och faktorpoäng. Säg tydligt när P/E eller "
+                        "vinstmarginal saknas (vanligt för fonder och ETF:er), "
+                        "beskriv osäkerheter och undvik att ge ett köp- eller "
+                        "säljråd. Påminn om att historisk data inte garanterar "
+                        "framtida avkastning och att detta inte är personlig "
+                        "finansiell rådgivning.\n\n"
+                        + pd.Series(single_analysis).to_string()
+                    )
+                    st.session_state["factor_single_interpretation"] = kor_gemini(
+                        prompt,
+                        systeminstruktion=(
+                            "Förklara finansiella mått pedagogiskt och försiktigt "
+                            "på enkel svenska. Hitta inte på data och ge inte "
+                            "personliga köp- eller säljråd."
+                        ),
+                    )
+            except Exception as exc:
+                if st.session_state.get("factor_single_analysis") is not None:
+                    st.session_state["factor_single_interpretation_error"] = str(exc)
+                else:
+                    st.error(f"Analysen av {symbol} misslyckades: {exc}")
+
+    single_analysis = st.session_state.get("factor_single_analysis")
+    if single_analysis:
+        metric_columns = st.columns(4)
+        metric_columns[0].metric(
+            "Kvant · momentum 6 mån",
+            f"{single_analysis['Momentum 6 mån (%)']:.2f}%"
+            if single_analysis["Momentum 6 mån (%)"] is not None
+            else "N/A",
+            delta=(
+                f"Z-score {single_analysis['Z-score (20 d)']:.2f}"
+                if single_analysis["Z-score (20 d)"] is not None
+                else "Z-score N/A"
+            ),
+        )
+        trend = single_analysis["Trend mot MA200 (%)"]
+        metric_columns[1].metric(
+            "Tekniskt · RSI (14 d)",
+            f"{single_analysis['RSI (14 d)']:.1f}"
+            if single_analysis["RSI (14 d)"] is not None
+            else "N/A",
+            delta=f"{trend:+.2f}% mot MA200" if trend is not None else "MA200 N/A",
+        )
+        pe_ratio = single_analysis["P/E-tal"]
+        margin = single_analysis["Vinstmarginal (%)"]
+        metric_columns[2].metric(
+            "Fundamentalt · P/E",
+            f"{pe_ratio:.2f}" if pe_ratio is not None else "N/A",
+            delta=f"Vinstmarginal {margin:.2f}%" if margin is not None else "Marginal N/A",
+        )
+        factor_score = single_analysis["Faktorpoäng"]
+        metric_columns[3].metric(
+            "Faktorpoäng",
+            f"{factor_score:.1f}/100" if factor_score is not None else "N/A",
+            delta=f"{single_analysis['Antal faktorer']} tillgängliga faktorer",
+        )
+        interpretation = st.session_state.get("factor_single_interpretation")
+        if interpretation:
+            st.markdown("#### AI-tolkning")
+            st.markdown(interpretation)
+        interpretation_error = st.session_state.get(
+            "factor_single_interpretation_error"
+        )
+        if interpretation_error:
+            st.warning(f"AI-tolkningen kunde inte hämtas: {interpretation_error}")
+        st.caption(
+            "Historisk data garanterar inte framtida avkastning. "
+            "Analysen är inte personlig finansiell rådgivning."
+        )
+        st.caption(
+            "Momentum jämför senaste kursen med ungefär sex månader tidigare. "
+            "Z-score mäter avståndet till 20-dagars snitt och RSI visar senaste "
+            "prisrörelsens styrka. Fundamentadata kan saknas för fonder och ETF:er."
+        )
+
+    st.divider()
     st.session_state.setdefault("scanner_mode", SCANNER_MODES[0])
     mode_columns = st.columns(3)
     for column, mode in zip(mode_columns, SCANNER_MODES):
