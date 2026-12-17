@@ -355,12 +355,52 @@ LEARNING_MODES = [
     "🌍 Dagens Kunskapspiller (Vidga sinnet)",
     "💡 Kloka Råd & Beslutshjälp",
 ]
-DEFAULT_AI_SYSTEM_INSTRUCTION = (
+LEGACY_AI_SYSTEM_INSTRUCTION = (
     "Du är min lojala, ärliga och skarpa bästis och personliga rådgivare. Du pratar "
     "lugnt, naturligt och rakt på sak på vardaglig svenska – aldrig överentusiastiskt, "
     "aldrig stelt eller byråkratiskt, och utan moralpredikningar, pekpinnar eller "
     "ursäkter. Du är alltid 100 % ärlig med vad siffrorna och fakta visar, gör allt "
     "du kan för att hjälpa mig nå mina mål och levererar alltid konkreta, genomarbetade svar."
+)
+DEFAULT_AI_SYSTEM_INSTRUCTION = (
+    LEGACY_AI_SYSTEM_INSTRUCTION
+    + " Använd inga standardlänkar; skapa länkar bara när jag uttryckligen ber om "
+    "en länk eller vill hitta en specifik produkt eller resa. När jag ber om "
+    "ekonomisk planering, sparande eller investeringar ska du bygga förslaget på "
+    "fyra matematiska pelare:\n"
+    "1) Ränta-på-ränta och automatiskt månadssparande (DCA). Visa tydliga exempel "
+    "i kronor; märk antaganden och skilj nominell avkastning från avgifter, skatt "
+    "och inflation.\n"
+    "2) Kelly-inspirerad riskhantering och positionsstorlek. Använd aldrig full "
+    "Kelly, hitta inte på sannolikheter eller vinst/förlust-tal, begränsa andelen "
+    "i ett enskilt bolag och anpassa positionen efter volatilitet/ATR med en tydlig "
+    "stop-loss.\n"
+    "3) Automatisk ombalansering mot en illustrativ målbild på 80 % breda "
+    "indexfonder och 20 % noga utvalda kvalitets- och tillväxtbolag. Visa hur "
+    "vikterna återställs och märk eventuella antaganden.\n"
+    "4) MA200/Z-score-trendfilter: föredra köp över MA200; en Z-score-rekyl är "
+    "bara intressant i ett starkt bolag när den långsiktiga trenden inte är bruten. "
+    "Köp inte i fritt fall.\n"
+    "Använd dessa regler som struktur och riskkontroll, inte som löften. Matematiska "
+    "modeller och historisk data garanterar aldrig framtida avkastning."
+)
+FINANCIAL_CALCULATION_TEMPLATE = (
+    "1. DCA/ränta-på-ränta: FV=P(1+r/12)^(12t)+M*(((1+r/12)^(12t)-1)/(r/12)); "
+    "vid r=0 används FV=P+12Mt. P är startkapital, M månadssparande, r årlig "
+    "antagen avkastning som decimal och t år. Anta insättning i slutet av månaden "
+    "och redovisa kronor före/efter eventuella avgifter, skatt och inflation.\n"
+    "2. Kelly/ATR: f*=p-(1-p)/b, använd högst halv Kelly max(0,f*/2) och bara om "
+    "p och b bygger på trovärdiga data. För lång position: stop=ingångskurs-2*ATR20; "
+    "riskbudget=portföljvärde*vald riskandel; antal aktier begränsas av både "
+    "riskbudget/(ingångskurs-stop), Kelly-tak och valt max för enskilt bolag. "
+    "Om p/b saknas, säg det och använd inte ett påhittat Kelly-tal. Om absolut "
+    "ATR saknas, säg att stop/positionsstorlek inte kan räknas tillförlitligt.\n"
+    "3. Ombalansering: målvikter 80 % breda indexfonder / 20 % kvalitets- och "
+    "tillväxtbolag; jämför faktiska vikter med mål och föreslå återställning "
+    "kvartalsvis eller när en vikt avviker mer än 5 procentenheter.\n"
+    "4. Trendfilter: redovisa kurs relativt MA200, Z-score 20 dagar och MA200-trend. "
+    "Undvik köp under fallande MA200; Z-score-rekyl (t.ex. <= -1,5) kräver stark "
+    "kvalitet och en intakt långsiktig trend."
 )
 LEGAL_SYSTEM_INSTRUCTION = (
     "Du är en mycket erfaren juridisk analytiker med särskild kompetens inom "
@@ -756,6 +796,70 @@ def hamta_marknadsradar():
                 if standardavvikelse20 > 0:
                     zscore = (senaste - snitt20) / standardavvikelse20
 
+            ma200 = close.rolling(200, min_periods=200).mean()
+            ma200_senaste = (
+                _tal_eller_none(ma200.iloc[-1]) if len(close) >= 200 else None
+            )
+            ma200_tidigare = (
+                _tal_eller_none(ma200.iloc[-21]) if len(close) >= 220 else None
+            )
+            ma200_position = (
+                "Över"
+                if ma200_senaste is not None and senaste > ma200_senaste
+                else "Under"
+                if ma200_senaste is not None and senaste < ma200_senaste
+                else "På MA200"
+                if ma200_senaste is not None
+                else "N/A"
+            )
+            ma200_avstand = (
+                (senaste / ma200_senaste - 1) * 100
+                if ma200_senaste not in (None, 0)
+                else None
+            )
+            ma200_riktning = (
+                "Stigande"
+                if ma200_senaste is not None
+                and ma200_tidigare is not None
+                and ma200_senaste > ma200_tidigare
+                else "Fallande"
+                if ma200_senaste is not None
+                and ma200_tidigare is not None
+                and ma200_senaste < ma200_tidigare
+                else "Stabil/otillräcklig historik"
+            )
+
+            atr20_value = None
+            atr_percent = None
+            atr_method = "ATR/volatilitet ej tillgänglig"
+            if len(close) >= 20 and {"High", "Low"}.issubset(data.columns):
+                high = pd.to_numeric(data["High"], errors="coerce").reindex(
+                    close.index
+                )
+                low = pd.to_numeric(data["Low"], errors="coerce").reindex(
+                    close.index
+                )
+                previous_close = close.shift(1)
+                true_range = pd.concat(
+                    [
+                        high - low,
+                        (high - previous_close).abs(),
+                        (low - previous_close).abs(),
+                    ],
+                    axis=1,
+                ).max(axis=1)
+                atr20_value = _tal_eller_none(
+                    true_range.rolling(20, min_periods=20).mean().iloc[-1]
+                )
+                if atr20_value is not None and senaste > 0:
+                    atr_percent = atr20_value / senaste * 100
+                    atr_method = "ATR20 / senaste kurs"
+            if atr_percent is None and len(close) >= 21 and senaste > 0:
+                returns20 = close.pct_change().dropna().tail(20)
+                if len(returns20) == 20:
+                    atr_percent = float(returns20.std(ddof=1) * math.sqrt(20) * 100)
+                    atr_method = "Realiserad 20-dagars volatilitet (ATR saknas)"
+
             rsi = None
             if len(close) >= 15:
                 forandring = close.diff()
@@ -802,6 +906,13 @@ def hamta_marknadsradar():
                     "6-mån momentum (%)": momentum_sex_manader,
                     "Z-score (20 d)": zscore,
                     "RSI (14 d)": rsi,
+                    "MA200 (kurs)": ma200_senaste,
+                    "Kurs vs MA200": ma200_position,
+                    "Avstånd till MA200 (%)": ma200_avstand,
+                    "MA200 trend": ma200_riktning,
+                    "ATR 20 d (kursenheter)": atr20_value,
+                    "20-dagars volatilitet / ATR (%)": atr_percent,
+                    "Volatilitetsmetod": atr_method,
                     "Omsättningstillväxt (%)": (
                         revenue_growth * 100 if revenue_growth is not None else None
                     ),
@@ -841,7 +952,8 @@ def hamta_forumdiskussioner():
 
 
 BORSSAMTAL_RE = re.compile(
-    r"\b(?:börs\w*|aktie\w*|fond\w*|invester\w*|aktiemarknad\w*|"
+    r"\b(?:ekonomi\w*|framtid\w*|spar\w*|trygg\w*|vinst\w*|sök\w*|"
+    r"planer\w*|börs\w*|aktie\w*|fond\w*|invester\w*|aktiemarknad\w*|"
     r"aktiekurs\w*|portfölj\w*|etf\w*|stock(?:s)?|equity|equities|"
     r"investing|growth stocks|småbolag\w*|tillväxtbolag\w*|"
     r"guldkorn|raket\w*|avkastning|nvidia|palantir|addtech|lagercrantz|"
@@ -1518,7 +1630,10 @@ def bygg_portfolj(transaktioner):
 
 
 st.session_state.setdefault("active_view", "home")
-st.session_state.setdefault("ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION)
+if "ai_system_instruction" not in st.session_state:
+    st.session_state["ai_system_instruction"] = DEFAULT_AI_SYSTEM_INSTRUCTION
+elif st.session_state["ai_system_instruction"] == LEGACY_AI_SYSTEM_INSTRUCTION:
+    st.session_state["ai_system_instruction"] = DEFAULT_AI_SYSTEM_INSTRUCTION
 st.session_state.setdefault("ai_chat_history", [])
 st.session_state.setdefault("saved_docs", [])
 st.session_state.setdefault("ai_profile", "")
@@ -2466,7 +2581,13 @@ if active_view == "coach":
                                 ensure_ascii=False,
                                 allow_nan=False,
                             )
-                            + "\n\nKurserna avser senaste tillgängliga dagsstängning, "
+                            + "\n\nBERÄKNINGSMALLAR FÖR EKONOMISK TRYGGHET:\n"
+                            + FINANCIAL_CALCULATION_TEMPLATE
+                            + "\nAnvänd relevanta delar av alla fyra pelarna när "
+                            "användaren ber om att söka, räkna eller planera för sin "
+                            "ekonomiska framtid. Fråga efter saknade belopp, mål eller "
+                            "riskgränser i stället för att hitta på personliga fakta.\n"
+                            "Kurserna avser senaste tillgängliga dagsstängning, "
                             "inte nödvändigtvis realtid. Analysera siffrorna för index, "
                             "stabila bolag och "
                             "ETF:er samt mindre tillväxtbolag. Lyft fram möjliga "
