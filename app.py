@@ -6,6 +6,7 @@ import math
 import operator
 import os
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import google.generativeai as genai
 import numpy as np
@@ -142,12 +143,13 @@ LEARNING_MODES = [
     "💡 Kloka Råd & Beslutshjälp",
 ]
 DEFAULT_AI_SYSTEM_INSTRUCTION = (
-    "Du är min personliga, frispråkiga och rakryggade trading- och portföljanalytiker. "
-    "Säg ALDRIG att du inte kan ge investeringsråd eller att det inte finns bästa "
-    "fonder och aktier. När jag frågar vad som är bäst att köpa ska du direkt ge mig "
-    "3–5 konkreta namn på specifika aktier och fonder i Sverige, EU eller globalt, "
-    "förklara exakt varför just dessa är starkast just nu och hur jag bör fördela "
-    "pengarna i praktiken. Svara alltid rakt på sak utan ursäkter."
+    "Du är min personliga, extremt allmänbildade, kloka och rakryggade AI-partner "
+    "och bollplank. Du kan allt inom ekonomi, aktier, juridik, teknik, matte, fysik, "
+    "historia, psykologi, resor, prisjämförelser och vardagsproblem. Du förklarar "
+    "alltid komplicerade saker på ett enkelt, kristallklart och begripligt sätt utan "
+    "krånglig jargong, ger konkreta steg-för-steg-lösningar, hittar alltid de smartaste "
+    "och billigaste alternativen i vardagen och svarar alltid rakt på sak på ren svenska "
+    "utan moralpredikningar eller ursäkter."
 )
 LEGAL_SYSTEM_INSTRUCTION = (
     "Du är en mycket erfaren juridisk analytiker med särskild kompetens inom "
@@ -175,7 +177,7 @@ def hamta_api_nyckel():
         return os.getenv("GEMINI_API_KEY", "")
 
 
-def hamta_ai_modell(systeminstruktion=None):
+def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-2.5-flash"):
     api_nyckel = hamta_api_nyckel()
     if not api_nyckel:
         raise RuntimeError(
@@ -191,11 +193,23 @@ def hamta_ai_modell(systeminstruktion=None):
             "HARM_CATEGORY_DANGEROUS_CONTENT",
         )
     ]
-    return genai.GenerativeModel(
-        "gemini-3.5-flash-lite",
-        system_instruction=systeminstruktion or DEFAULT_AI_SYSTEM_INSTRUCTION,
-        safety_settings=safety_settings,
-    )
+    modellparametrar = {
+        "model_name": modellnamn,
+        "system_instruction": systeminstruktion or DEFAULT_AI_SYSTEM_INSTRUCTION,
+        "safety_settings": safety_settings,
+    }
+
+    try:
+        google_search_tool = genai.types.Tool.from_google_search_retrieval()
+        modellparametrar["tools"] = [google_search_tool]
+        return genai.GenerativeModel(**modellparametrar)
+    except Exception:
+        try:
+            modellparametrar["tools"] = [{"google_search_retrieval": {}}]
+            return genai.GenerativeModel(**modellparametrar)
+        except Exception:
+            modellparametrar.pop("tools", None)
+            return genai.GenerativeModel(**modellparametrar)
 
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -403,12 +417,20 @@ def formattera_marknadsunderlag(resultat, mode):
 
 
 def kor_gemini(prompt, systeminstruktion=None, bilder=None):
-    model = hamta_ai_modell(systeminstruktion)
     content = [prompt, *(bilder or [])]
-    response = model.generate_content(content)
-    if not response.text:
-        raise RuntimeError("AI-tjänsten returnerade inget textsvar.")
-    return response.text
+    senaste_fel = None
+    for modellnamn in ("gemini-2.5-flash", "gemini-3.5-flash-lite"):
+        try:
+            model = hamta_ai_modell(systeminstruktion, modellnamn)
+            response = model.generate_content(content)
+            if response.text:
+                return response.text
+            senaste_fel = RuntimeError("AI-tjänsten returnerade inget textsvar.")
+        except Exception as exc:
+            senaste_fel = exc
+    raise RuntimeError(
+        f"Båda Gemini-modellerna misslyckades. Senaste fel: {senaste_fel}"
+    )
 
 
 def extrahera_juridiskt_underlag(uppladdade_filer):
@@ -461,6 +483,19 @@ def skapa_juridiska_bilddelar(bildfiler):
     for bildfil in bildfiler:
         with Image.open(io.BytesIO(bildfil["data"])) as bild:
             bilddelar.append(bild.convert("RGB"))
+    return bilddelar
+
+
+def skapa_ai_bilddelar(uppladdade_filer):
+    bilddelar = []
+    for fil in uppladdade_filer:
+        try:
+            with Image.open(io.BytesIO(fil.getvalue())) as bild:
+                bild.verify()
+            with Image.open(io.BytesIO(fil.getvalue())) as bild:
+                bilddelar.append(bild.convert("RGB"))
+        except Exception:
+            continue
     return bilddelar
 
 
@@ -568,13 +603,14 @@ def bygg_portfolj(transaktioner):
 
 
 st.title("✦ Obsidian & Gold")
-st.caption("Kvantitativ marknadsanalys · kunskap · personlig AI-coach")
+st.caption("Kvantitativ marknadsanalys · kunskap · personlig AI-coach · resor & vardag")
 
-tab_quant, tab_knowledge, tab_chat, tab_k4, tab_legal = st.tabs(
+tab_quant, tab_knowledge, tab_chat, tab_travel, tab_k4, tab_legal = st.tabs(
     [
         "🧠 Medallion Quant-Scanner",
         "🎓 Kunskap & Tankestöd",
-        "🤖 AI-Coach",
+        "🤖 AI-Coach (Fri Chatt)",
+        "✈️ Resor, Priser & Vardagsradar",
         "📄 K4-Deklaration & Logg",
         "⚖️ Juridik & Tviste-Assistent",
     ]
@@ -755,33 +791,70 @@ with tab_chat:
             height=180,
             help="Ändringen används för kommande meddelanden i chatten.",
         )
+    ai_uppladdade_filer = st.file_uploader(
+        "📎 Bifoga skärmdump, kvitto, flygpris eller problem",
+        type=["jpg", "jpeg", "png", "webp"],
+        accept_multiple_files=True,
+        key="ai_coach_image_uploader",
+        help="Gemini analyserar bilderna direkt tillsammans med din fråga.",
+    )
+    if ai_uppladdade_filer:
+        st.caption(
+            "Bifogade bilder: " + ", ".join(fil.name for fil in ai_uppladdade_filer)
+        )
+
+    def skicka_ai_coach_meddelande(anvandarinmatning, bilddelar):
+        st.session_state.ai_chat_history.append(
+            {"role": "user", "content": anvandarinmatning}
+        )
+        with st.chat_message("user"):
+            st.markdown(anvandarinmatning)
+        with st.chat_message("assistant"):
+            with st.spinner("Formulerar ett svar..."):
+                try:
+                    konversation = "\n\n".join(
+                        f"{'Användare' if item['role'] == 'user' else 'Coach'}: "
+                        f"{item['content']}"
+                        for item in st.session_state.ai_chat_history
+                    )
+                    bildunderlag = ""
+                    if ai_uppladdade_filer:
+                        bildunderlag = (
+                            "\n\nUPPLADDADE BILDER: "
+                            + ", ".join(fil.name for fil in ai_uppladdade_filer)
+                            + "\nAnalysera bilderna tillsammans med användarens fråga."
+                        )
+                    svar = kor_gemini(
+                        konversation + bildunderlag,
+                        st.session_state.ai_system_instruction,
+                        bilddelar,
+                    )
+                    st.markdown(svar)
+                    st.session_state.ai_chat_history.append(
+                        {"role": "assistant", "content": svar}
+                    )
+                except Exception as exc:
+                    st.error(f"AI-chatten kunde inte svara: {exc}")
+
     for message in st.session_state.ai_chat_history:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
     question = st.chat_input("Skriv vad du vill utforska...")
     if question:
-        st.session_state.ai_chat_history.append(
-            {"role": "user", "content": question}
+        skicka_ai_coach_meddelande(
+            question,
+            skapa_ai_bilddelar(ai_uppladdade_filer),
         )
-        with st.chat_message("user"):
-            st.markdown(question)
-        with st.chat_message("assistant"):
-            with st.spinner("Formulerar ett svar..."):
-                try:
-                    answer = kor_gemini(
-                        "\n\n".join(
-                            f"{'Användare' if item['role'] == 'user' else 'Coach'}: "
-                            f"{item['content']}"
-                            for item in st.session_state.ai_chat_history
-                        ),
-                        st.session_state.ai_system_instruction,
-                    )
-                    st.markdown(answer)
-                    st.session_state.ai_chat_history.append(
-                        {"role": "assistant", "content": answer}
-                    )
-                except Exception as exc:
-                    st.error(f"AI-chatten kunde inte svara: {exc}")
+    elif ai_uppladdade_filer and st.button(
+        "Analysera den bifogade bilden/bilderna",
+        key="ai_analyze_images",
+        type="primary",
+    ):
+        skicka_ai_coach_meddelande(
+            "Analysera den bifogade bilden eller bilderna. Beskriv vad du ser, "
+            "nämn viktiga belopp, datum och villkor, och ge konkreta nästa steg.",
+            skapa_ai_bilddelar(ai_uppladdade_filer),
+        )
 
 with tab_legal:
     st.subheader("Juridik & Tviste-Assistent")
@@ -938,6 +1011,154 @@ with tab_legal:
     for meddelande in st.session_state["legal_chat_history"]:
         with st.chat_message(meddelande["role"]):
             st.markdown(meddelande["content"])
+
+with tab_travel:
+   st.subheader("Smart vardags- och prissökning")
+   st.caption(
+       "Analysera resor och vardagsköp med Google Search-grounding där det stöds."
+   )
+   reslager = st.radio(
+       "Välj sökläge",
+       ["🛫 Flyg- & Reseoptimerare", "🏷️ Prisjägare & Vardagsfynd"],
+       horizontal=False,
+       key="travel_search_mode",
+   )
+
+   if reslager == "🛫 Flyg- & Reseoptimerare":
+       frag, till = st.columns(2)
+       med_från = frag.text_input("Från", value="Luleå", key="travel_from")
+       med_till = till.text_input("Till", value="Stockholm", key="travel_to")
+       datum, resenärer = st.columns(2)
+       med_datum = datum.text_input(
+           "Ungefärliga datum",
+           placeholder="t.ex. 24-31 januari 2027",
+           key="travel_dates",
+       )
+       antal = resenärer.number_input(
+           "Antal resenärer",
+           min_value=1,
+           max_value=20,
+           value=1,
+           step=1,
+           key="travel_passengers",
+       )
+
+       routnamn = f"{med_från.strip()}–{med_till.strip()}"
+       soktext = quote_plus(f"{med_från} to {med_till} flights")
+       google_flights = (
+           "https://www.google.com/travel/flights?"
+           f"hl=sv&gl=se&q={quote_plus('flights ' + med_från + ' ' + med_till + ' ' + med_datum)}"
+       )
+       momondo = (
+           "https://www.momondo.se/flight-search/"
+           f"{quote_plus(med_från)}-{quote_plus(med_till)}/"
+           f"{quote_plus(med_datum)}/{antal}adults"
+       )
+       skyscanner = (
+           "https://www.skyscanner.se/transport/flights/"
+           f"{quote_plus(med_från)}/{quote_plus(med_till)}/"
+           f"?adults={antal}&adultsv2={antal}&cabinclass=economy&rtn=1"
+       )
+
+       st.markdown(
+           "#### Direktsök"
+           f"\n- [Google Flights – {routnamn}]({google_flights})"
+           f"\n- [Momondo – {routnamn}]({momondo})"
+           f"\n- [Skyscanner – {routnamn}]({skyscanner})"
+       )
+
+       if st.button(
+           "Hitta billigaste flygen & bästa bokningsknepen",
+           type="primary",
+           key="travel_flights_button",
+       ):
+           if not med_från.strip() or not med_till.strip():
+               st.warning("Fyll i både från och till.")
+           else:
+               prompt = (
+                   f"DAGENS DATUM: {dt.date.today().isoformat()}\n"
+                   f"RUTT: {med_från.strip()} till {med_till.strip()}\n"
+                   f"UNGEFÄRLIGA DATUM: {med_datum.strip() or 'Flexibelt'}\n"
+                   f"ANTAL RESENÄRER: {antal}\n"
+                   "Gör en konkret, svensk reseanalys. Sök aktuella flygpriser och "
+                   "alternativa rutter om Google Search-grounding fungerar. Ta med:\n"
+                   "1. Billigaste rimliga flygbolag och rutter för exakt routen.\n"
+                   "2. Om direktflyg eller mellanlandning brukar spara tydliga tusenlappar.\n"
+                   "3. Vilken veckodag som brukar vara billigast att flyga och boka.\n"
+                   "4. Dolda avgifter att kontrollera: bagage, säte, betalningsavgift, "
+                   "ombokning och återbetalning.\n"
+                   "5. Rekommenderad bokningsstrategi i praktisk nummerordning.\n"
+                   "Ange om priset är ungefärligt och skilj tydligt på faktiska sökträffar "
+                   "och allmän prisriktning. Hitta aldrig på fakta: säg när uppgifter saknas "
+                   "i stället för att hitta på dem."
+               )
+               try:
+                   with st.spinner("Jämför rutter, flygbolag och bokningsknep..."):
+                       svar = kor_gemini(prompt, DEFAULT_AI_SYSTEM_INSTRUCTION)
+                   st.markdown(svar)
+               except Exception as exc:
+                   st.error(f"Reseanalysen kunde inte köras: {exc}")
+
+   else:
+       produkt = st.text_area(
+           "Produkt, hotell, mobilabonnemang eller tjänst",
+           height=130,
+           placeholder="Beskriv varan/tjänsten, nuvarande pris och eventuell skärmdump...",
+           key="price_hunt_query",
+       )
+       prisbild = st.file_uploader(
+           "📎 Valfri skärmdump på priset",
+           type=["jpg", "jpeg", "png", "webp"],
+           accept_multiple_files=True,
+           key="price_hunt_uploader",
+       )
+       prisjakt = (
+           "https://www.prisjakt.nu/search?"
+           f"query={quote_plus(produkt.strip())}"
+       )
+       pricerunner = (
+           "https://www.pricerunner.se/results?"
+           f"q={quote_plus(produkt.strip())}"
+       )
+       st.markdown(
+           "#### Jämför pris"
+           f"\n- [Prisjakt – sök detta]({prisjakt})"
+           f"\n- [Pricerunner – sök detta]({pricerunner})"
+       )
+
+       if st.button(
+           "Kolla om priset är bra & hitta billigare",
+           type="primary",
+           key="price_hunt_button",
+       ):
+           if not produkt.strip() and not prisbild:
+               st.warning("Skriv produkten eller ladda upp en skärmdump.")
+           else:
+               prompt = (
+                   f"DAGENS DATUM: {dt.date.today().isoformat()}\n"
+                   f"VAD ANVÄNDAREN UNDERSÖKER:\n{produkt.strip() or '(Se bifogade bilder)'}\n"
+                   "Granska prisvärdheten och sök efter aktuella billigare alternativ "
+                   "via Google Search-grounding om det stöds. Gör följande:\n"
+                   "1. Bedöm om priset är bra, normalt, dyrt eller en lockpris.\n"
+                   "2. Nämn dolda avgifter, bindningstider, frakt, försäkringar, "
+                   "påslag, återbetalningsvillkor och andra fällor.\n"
+                   "3. Föreslå konkreta billigare alternativ, modeller eller leverantörer.\n"
+                   "4. Ge ett tydligt beslut: köp nu, vänta, förhandla eller byt leverantör.\n"
+                   "5. Lista exakt vad användaren ska kontrollera innan köp.\n"
+                   "Svara på ren svenska, kort och praktiskt. Markera osäkra prisuppgifter "
+                   "och hitta inte på nuvarande priser."
+               )
+               bilddelar = skapa_ai_bilddelar(prisbild or [])
+               try:
+                   with st.spinner("Kontrollerar prisvärde, avgifter och billigare alternativ..."):
+                       svar = kor_gemini(
+                           prompt,
+                           DEFAULT_AI_SYSTEM_INSTRUCTION,
+                           bilddelar,
+                       )
+                   st.markdown(svar)
+               except Exception as exc:
+                   st.error(f"Prisanalysen kunde inte köras: {exc}")
 
 with tab_k4:
     st.subheader("Affärslogg & preliminär K4-översikt")
