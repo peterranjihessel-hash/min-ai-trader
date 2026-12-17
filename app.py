@@ -22,83 +22,162 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 
 st.set_page_config(
-    page_title="Obsidian & Gold",
+    page_title="Pete's AI & Quant — Obsidian & Gold",
     page_icon="✦",
-    layout="centered",
+    layout="wide",
     initial_sidebar_state="collapsed",
 )
 
 st.markdown(
     """
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <style>
     :root {
         --gold: #D4AF37;
-        --steel: #334155;
-        --surface: #111827;
-        --muted: #94A3B8;
+        --gold-border: rgba(212, 175, 55, .35);
+        --steel: #283449;
+        --surface: #101726;
+        --muted: #9BA9BD;
         --gain: #34D399;
         --loss: #FB7185;
     }
+    html, body, [data-testid="stAppViewContainer"] {
+        background: #070B14;
+        color: #F8FAFC;
+    }
     .stApp {
         background:
-            radial-gradient(ellipse at 50% -18%, #1B2638 0%, #090D16 55%);
+            radial-gradient(ellipse at 50% -25%, #172338 0%, #070B14 58%);
     }
-    .block-container { max-width: 1040px; padding: 1.1rem 1rem 2rem; }
-    [data-testid="stHeader"], #MainMenu, footer {
-        visibility: hidden; height: 0;
+    .block-container {
+        max-width: 900px;
+        padding: 1.4rem 1.2rem 4rem;
+    }
+    [data-testid="stHeader"], [data-testid="stToolbar"], #MainMenu, footer {
+        display: none !important;
+        visibility: hidden;
+        height: 0;
     }
     h1, h2, h3 { letter-spacing: -.035em; }
-    h1 { font-size: clamp(1.7rem, 5vw, 2.35rem); }
+    h1 {
+        font-size: clamp(1.9rem, 6vw, 2.8rem);
+        color: #F8FAFC;
+    }
+    h2, h3 { color: #F8FAFC; }
+    [data-testid="stMarkdownContainer"] p { line-height: 1.55; }
     [data-testid="stMetric"] {
-        background: linear-gradient(145deg, #151E2D, #0E1521);
-        border: 1px solid var(--steel);
-        border-radius: 16px;
+        background: #101726;
+        border: 1px solid var(--gold-border);
+        border-radius: 18px;
         padding: .9rem 1rem;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, .22);
     }
     [data-testid="stMetricLabel"] { color: var(--muted); }
     [data-testid="stMetricValue"] { color: #F8FAFC; }
-    [data-testid="stTabs"] [role="tablist"] {
-        gap: .35rem; border-bottom: 1px solid var(--steel);
-    }
-    [data-testid="stTabs"] button[role="tab"] {
-        border-radius: 11px 11px 0 0; padding: .65rem .7rem;
-        white-space: nowrap;
-    }
-    [data-testid="stTabs"] button[aria-selected="true"] {
-        color: var(--gold); border-bottom-color: var(--gold);
-    }
     div.stButton > button, [data-testid="stFormSubmitButton"] button {
-        width: 100%; min-height: 2.8rem; border-radius: 12px;
-        border: 1px solid var(--steel); background: #111827;
-        transition: border-color .15s ease, transform .15s ease;
+        width: 100%;
+        min-height: 3rem;
+        border-radius: 14px;
+        border: 1px solid var(--gold-border);
+        background: #101726;
+        color: #F8FAFC;
+        transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease;
     }
     div.stButton > button:hover,
     [data-testid="stFormSubmitButton"] button:hover {
-        border-color: var(--gold); color: var(--gold);
+        border-color: var(--gold);
+        color: var(--gold);
+        box-shadow: 0 8px 24px rgba(212, 175, 55, .12);
+        transform: translateY(-1px);
     }
     [data-testid="stExpander"], [data-testid="stChatMessage"],
     [data-testid="stForm"] {
-        border: 1px solid var(--steel); border-radius: 16px;
-        background: rgba(17, 24, 39, .78);
+        border: 1px solid var(--gold-border);
+        border-radius: 18px;
+        background: #101726;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, .18);
     }
-    [data-testid="stChatInput"] { border-color: var(--steel); }
+    [data-testid="stChatInput"] {
+        border: 1px solid var(--gold-border);
+        border-radius: 18px;
+        background: #101726;
+    }
     [data-testid="stDataFrame"], [data-testid="stAlert"] {
-        border-radius: 14px;
+        border-radius: 18px;
     }
-    div[data-testid="stMarkdownContainer"] p { line-height: 1.55; }
-    hr { border-color: #263244; }
+    hr { border-color: var(--gold-border); }
     .gold-text { color: var(--gold); }
     .gain-text { color: var(--gain); font-weight: 700; }
     .loss-text { color: var(--loss); font-weight: 700; }
+    .st-key-home_menu [class*="st-key-folder_card_"] {
+        min-height: 11.5rem;
+        padding: 1.1rem 1.15rem 1rem;
+        border: 1px solid var(--gold-border);
+        border-radius: 18px;
+        background: linear-gradient(145deg, #121C2D, #101726);
+        box-shadow: 0 12px 30px rgba(0, 0, 0, .24);
+        transition: border-color .15s ease, transform .15s ease;
+    }
+    .st-key-home_menu [class*="st-key-folder_card_"]:hover {
+        border-color: rgba(212, 175, 55, .75);
+        transform: translateY(-2px);
+    }
+    .folder-icon { font-size: 2rem; line-height: 1.1; }
+    .folder-title {
+        margin: .55rem 0 .2rem;
+        color: #F8FAFC;
+        font-size: 1.05rem;
+        font-weight: 700;
+    }
+    .folder-description {
+        min-height: 2.7rem;
+        color: var(--muted);
+        font-size: .86rem;
+        line-height: 1.45;
+    }
+    .st-key-home_menu [class*="st-key-folder_card_"] div.stButton > button {
+        min-height: 2.7rem;
+        margin-top: .35rem;
+        border-radius: 11px;
+        background: rgba(7, 11, 20, .32);
+    }
+    .st-key-home_settings div.stButton > button {
+        min-height: 3.3rem;
+        background: transparent;
+        border-color: rgba(212, 175, 55, .22);
+        color: var(--muted);
+    }
+    .app-kicker {
+        color: var(--gold);
+        font-size: .76rem;
+        font-weight: 700;
+        letter-spacing: .19em;
+        text-transform: uppercase;
+    }
     @media (max-width: 640px) {
-        .block-container { padding: .7rem .7rem 1.2rem; }
-        [data-testid="stMetric"] { padding: .7rem; }
+        .block-container { padding: 1rem .85rem 2.5rem; }
+        [data-testid="stMetric"] { padding: .75rem; }
         [data-testid="stMetricValue"] { font-size: 1.25rem; }
-        [data-testid="stTabs"] [role="tablist"] {
-            overflow-x: auto; flex-wrap: nowrap;
+        .st-key-home_menu [data-testid="stHorizontalBlock"] {
+            flex-wrap: nowrap !important;
+            gap: .65rem;
         }
-        [data-testid="stTabs"] button[role="tab"] {
-            padding: .58rem .45rem; font-size: .79rem;
+        .st-key-home_menu [data-testid="stColumn"] {
+            width: calc(50% - .325rem) !important;
+            min-width: 0 !important;
+            flex: 1 1 50% !important;
+        }
+        .st-key-home_menu [class*="st-key-folder_card_"] {
+            min-height: 11rem;
+            padding: .75rem;
+        }
+        .folder-title {
+            font-size: .94rem;
+        }
+        .folder-description {
+            min-height: 3.2rem;
+            font-size: .78rem;
         }
     }
     </style>
@@ -646,6 +725,129 @@ def skapa_direktsoklankar(sokord):
     ]
 
 
+def visa_installningar_och_minne():
+    st.subheader("💾 Minnes- & Dokumentvalv (Spara & ladda allt)")
+    valvsfiler = st.file_uploader(
+        "Ladda upp dokument, bilder eller en sparad minnesfil",
+        type=["docx", "pdf", "txt", "md", "jpg", "jpeg", "png", "webp", "json"],
+        accept_multiple_files=True,
+        key="memory_vault_uploader",
+        help="Välj flera dokument/bilder samtidigt eller återställ ett tidigare JSON-minne.",
+    )
+    for fil in valvsfiler or []:
+        data = fil.getvalue()
+        fingeravtryck = hashlib.sha256(
+            fil.name.encode("utf-8") + b"\0" + data
+        ).hexdigest()
+        if fingeravtryck in st.session_state["vault_processed_uploads"]:
+            continue
+        try:
+            if Path(fil.name).suffix.lower() == ".json":
+                minne, dokument, ai_historik, juridikhistorik = las_valvsminne(data)
+                sparade_id = {
+                    post["id"] for post in st.session_state["saved_docs"]
+                }
+                for post in dokument:
+                    if post["id"] not in sparade_id:
+                        st.session_state["saved_docs"].append(post)
+                        sparade_id.add(post["id"])
+                st.session_state["ai_chat_history"].extend(ai_historik)
+                st.session_state["legal_chat_history"].extend(juridikhistorik)
+                for nyckel in ("ai_profile", "ai_notes", "ai_system_instruction"):
+                    if isinstance(minne.get(nyckel), str):
+                        st.session_state[nyckel] = minne[nyckel]
+                st.success(
+                    f"Minne återställt: {len(dokument)} dokument/bilder och "
+                    f"{len(ai_historik) + len(juridikhistorik)} chattmeddelanden."
+                )
+            else:
+                post = extrahera_valvsdokument(fil.name, data)
+                if all(
+                    post["id"] != sparad["id"]
+                    for sparad in st.session_state["saved_docs"]
+                ):
+                    st.session_state["saved_docs"].append(post)
+                st.success(f"{fil.name} sparad i minnet.")
+        except Exception as exc:
+            st.error(f"{fil.name}: kunde inte läsas eller återställas ({exc}).")
+        finally:
+            st.session_state["vault_processed_uploads"].append(fingeravtryck)
+
+    st.text_area("Profil att komma ihåg", key="ai_profile", height=90)
+    st.text_area("Egna anteckningar", key="ai_notes", height=110)
+    if st.session_state["saved_docs"]:
+        st.markdown("**Sparade dokument och bilder**")
+        for post in st.session_state["saved_docs"]:
+            typ = post.get("type", "fil")
+            beskrivning = (
+                f" — {len(post.get('text', '')):,} tecken" if post.get("text") else ""
+            )
+            st.caption(f"📄 {post['name']} ({typ}){beskrivning}")
+    else:
+        st.caption("Inga dokument eller bilder sparade ännu.")
+
+    exportdata = {
+        "version": 1,
+        "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "ai_chat_history": st.session_state["ai_chat_history"],
+        "legal_chat_history": st.session_state["legal_chat_history"],
+        "saved_docs": st.session_state["saved_docs"],
+        "ai_profile": st.session_state["ai_profile"],
+        "ai_notes": st.session_state["ai_notes"],
+        "ai_system_instruction": st.session_state["ai_system_instruction"],
+    }
+    jsondata = json.dumps(exportdata, ensure_ascii=False, indent=2)
+    st.download_button(
+        "⬇️ Spara hela mitt minne & chattar till fil",
+        data=jsondata,
+        file_name="peters-bot-minne.json",
+        mime="application/json",
+        key="download_full_memory",
+    )
+    sammanfattning = [
+        "PETER'S BOT — MINNES- OCH DOKUMENTSAMMANFATTNING",
+        f"Exporterad: {exportdata['exported_at']}",
+        "",
+        "PROFIL",
+        st.session_state["ai_profile"] or "(Ingen profil sparad.)",
+        "",
+        "ANTECKNINGAR",
+        st.session_state["ai_notes"] or "(Inga anteckningar sparade.)",
+    ]
+    for rubrik, historik in (
+        ("AI-COACH — CHATTHISTORIK", exportdata["ai_chat_history"]),
+        ("JURIDIK — CHATTHISTORIK", exportdata["legal_chat_history"]),
+    ):
+        sammanfattning.extend(["", rubrik])
+        sammanfattning.extend(
+            f"{'Du' if post['role'] == 'user' else 'Peter’s Bot'}: {post['content']}"
+            for post in historik
+        )
+    sammanfattning.extend(["", "SPARADE DOKUMENT"])
+    for post in st.session_state["saved_docs"]:
+        sammanfattning.extend(
+            [
+                "",
+                f"--- {post['name']} ({post.get('type', 'fil')}) ---",
+                post.get("text") or "(Bild sparad; ingen text extraherades.)",
+            ]
+        )
+    st.download_button(
+        "📄 Ladda ner sammanfattning som textfil",
+        data="\n".join(sammanfattning),
+        file_name="peters-bot-sammanfattning.txt",
+        mime="text/plain",
+        key="download_memory_summary",
+    )
+    st.subheader("AI-instruktion")
+    st.text_area(
+        "Systeminstruktion",
+        key="ai_system_instruction",
+        height=180,
+        help="Ändringen används för kommande meddelanden i chatten.",
+    )
+
+
 def rakna_uttryck(uttryck):
     operatorer = {
         ast.Add: operator.add,
@@ -749,21 +951,72 @@ def bygg_portfolj(transaktioner):
     return innehav, pd.DataFrame(realiserade)
 
 
-st.title("✦ Obsidian & Gold")
-st.caption("Kvantitativ marknadsanalys · kunskap · personlig AI-coach · resor & vardag")
+st.session_state.setdefault("active_view", "home")
+st.session_state.setdefault("ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION)
+st.session_state.setdefault("ai_chat_history", [])
+st.session_state.setdefault("saved_docs", [])
+st.session_state.setdefault("ai_profile", "")
+st.session_state.setdefault("ai_notes", "")
+st.session_state.setdefault("vault_processed_uploads", [])
+st.session_state.setdefault("legal_chat_history", [])
 
-tab_quant, tab_knowledge, tab_chat, tab_travel, tab_k4, tab_legal = st.tabs(
-    [
-        "🧠 Medallion Quant-Scanner",
-        "🎓 Kunskap & Tankestöd",
-        "🤖 AI-Coach (Fri Chatt)",
-        "✈️ Resor, Priser & Vardagsradar",
-        "📄 K4-Deklaration & Logg",
-        "⚖️ Juridik & Tviste-Assistent",
+
+def set_active_view(view):
+    st.session_state["active_view"] = view
+
+
+active_view = st.session_state["active_view"]
+if active_view == "home":
+    st.markdown('<p class="app-kicker">OBSIDIAN &amp; GOLD · PETER’S PERSONAL STUDIO</p>', unsafe_allow_html=True)
+    st.title("PETE'S AI & QUANT")
+    st.caption("Välj en mapp för att komma igång.")
+    app_folders = [
+        ("coach", "🤖", "AI-Coach", "Din personliga AI, bilder & direktsöklänkar"),
+        ("quant", "🧠", "Quant-Scanner", "Aktier, fonder, Z-score & köpplaner"),
+        ("travel", "✈️", "Resor & Prisradar", "Billigaste flyg, hotell & produktfynd"),
+        ("legal", "⚖️", "Juridik & Tvister", "Dokumentgranskning, kravbrev & reklamation"),
+        ("learning", "🎓", "Kunskap & Matte", "Matte, fysik, läsning & kunskapspiller"),
+        ("k4", "📄", "K4 & Affärslogg", "Svensk skattekalkylator & vinstlogg"),
     ]
-)
+    with st.container(key="home_menu"):
+        for start in range(0, len(app_folders), 2):
+            folder_columns = st.columns(2, gap="medium")
+            for column, (view, icon, title, description) in zip(
+                folder_columns, app_folders[start : start + 2]
+            ):
+                with column.container(key=f"folder_card_{view}"):
+                    st.markdown(
+                        f'<div class="folder-icon">{icon}</div>'
+                        f'<div class="folder-title">{title}</div>'
+                        f'<div class="folder-description">{description}</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.button(
+                        "Öppna mapp",
+                        key=f"home_{view}",
+                        on_click=set_active_view,
+                        args=(view,),
+                    )
+    st.markdown("---")
+    with st.container(key="home_settings"):
+        st.button(
+            "⚙️ Inställningar, Min Profil & Minnesvalv",
+            key="home_settings_button",
+            on_click=set_active_view,
+            args=("settings",),
+        )
+else:
+    st.button(
+        "⬅️ Tillbaka till Startmenyn",
+        key="back_to_home",
+        on_click=set_active_view,
+        args=("home",),
+    )
+    if active_view == "settings":
+        st.title("Inställningar & Min Profil")
+        visa_installningar_och_minne()
 
-with tab_quant:
+if active_view == "quant":
     st.subheader("Kvantitativ marknadsskanner")
     st.caption(
         "Senaste tillgängliga dagsdata från Yahoo Finance (cache 15 min) · "
@@ -866,7 +1119,7 @@ with tab_quant:
             with st.expander(f"Datakällor som inte svarade ({len(errors)})"):
                 st.write("\n".join(errors))
 
-with tab_knowledge:
+if active_view == "learning":
     st.subheader("Lär dig, förstå och tänk klarare")
     learning_mode = st.radio(
         "Välj läge", LEARNING_MODES, horizontal=False, key="learning_mode"
@@ -927,132 +1180,8 @@ with tab_knowledge:
                 except (SyntaxError, ValueError, OverflowError, ZeroDivisionError) as exc:
                     st.error(f"Kontrollera uttrycket: {exc}")
 
-with tab_chat:
+if active_view == "coach":
     st.subheader("Din AI-coach")
-    st.session_state.setdefault("ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION)
-    st.session_state.setdefault("ai_chat_history", [])
-    st.session_state.setdefault("saved_docs", [])
-    st.session_state.setdefault("ai_profile", "")
-    st.session_state.setdefault("ai_notes", "")
-    st.session_state.setdefault("vault_processed_uploads", [])
-    with st.expander("💾 Minnes- & Dokumentvalv (Spara & ladda allt)", expanded=False):
-        valvsfiler = st.file_uploader(
-            "Ladda upp dokument, bilder eller en sparad minnesfil",
-            type=["docx", "pdf", "txt", "md", "jpg", "jpeg", "png", "webp", "json"],
-            accept_multiple_files=True,
-            key="memory_vault_uploader",
-            help="Välj flera dokument/bilder samtidigt eller återställ ett tidigare JSON-minne.",
-        )
-        for fil in valvsfiler or []:
-            data = fil.getvalue()
-            fingeravtryck = hashlib.sha256(
-                fil.name.encode("utf-8") + b"\0" + data
-            ).hexdigest()
-            if fingeravtryck in st.session_state["vault_processed_uploads"]:
-                continue
-            try:
-                if Path(fil.name).suffix.lower() == ".json":
-                    minne, dokument, ai_historik, juridikhistorik = las_valvsminne(data)
-                    sparade_id = {
-                        post["id"] for post in st.session_state["saved_docs"]
-                    }
-                    for post in dokument:
-                        if post["id"] not in sparade_id:
-                            st.session_state["saved_docs"].append(post)
-                            sparade_id.add(post["id"])
-                    st.session_state["ai_chat_history"].extend(ai_historik)
-                    st.session_state.setdefault("legal_chat_history", []).extend(
-                        juridikhistorik
-                    )
-                    for nyckel in ("ai_profile", "ai_notes", "ai_system_instruction"):
-                        if isinstance(minne.get(nyckel), str):
-                            st.session_state[nyckel] = minne[nyckel]
-                    st.success(
-                        f"Minne återställt: {len(dokument)} dokument/bilder och "
-                        f"{len(ai_historik) + len(juridikhistorik)} chattmeddelanden."
-                    )
-                else:
-                    post = extrahera_valvsdokument(fil.name, data)
-                    if all(
-                        post["id"] != sparad["id"]
-                        for sparad in st.session_state["saved_docs"]
-                    ):
-                        st.session_state["saved_docs"].append(post)
-                    st.success(f"{fil.name} sparad i minnet.")
-            except Exception as exc:
-                st.error(f"{fil.name}: kunde inte läsas eller återställas ({exc}).")
-            finally:
-                st.session_state["vault_processed_uploads"].append(fingeravtryck)
-
-        st.text_area("Profil att komma ihåg", key="ai_profile", height=90)
-        st.text_area("Egna anteckningar", key="ai_notes", height=110)
-        if st.session_state["saved_docs"]:
-            st.markdown("**Sparade dokument och bilder**")
-            for post in st.session_state["saved_docs"]:
-                typ = post.get("type", "fil")
-                beskrivning = f" — {len(post.get('text', '')):,} tecken" if post.get("text") else ""
-                st.caption(f"📄 {post['name']} ({typ}){beskrivning}")
-        else:
-            st.caption("Inga dokument eller bilder sparade ännu.")
-
-        exportdata = {
-            "version": 1,
-            "exported_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "ai_chat_history": st.session_state["ai_chat_history"],
-            "legal_chat_history": st.session_state.get("legal_chat_history", []),
-            "saved_docs": st.session_state["saved_docs"],
-            "ai_profile": st.session_state["ai_profile"],
-            "ai_notes": st.session_state["ai_notes"],
-            "ai_system_instruction": st.session_state["ai_system_instruction"],
-        }
-        jsondata = json.dumps(exportdata, ensure_ascii=False, indent=2)
-        st.download_button(
-            "⬇️ Spara hela mitt minne & chattar till fil",
-            data=jsondata,
-            file_name="peters-bot-minne.json",
-            mime="application/json",
-            key="download_full_memory",
-        )
-        sammanfattning = [
-            "PETER'S BOT — MINNES- OCH DOKUMENTSAMMANFATTNING",
-            f"Exporterad: {exportdata['exported_at']}",
-            "",
-            "PROFIL",
-            st.session_state["ai_profile"] or "(Ingen profil sparad.)",
-            "",
-            "ANTECKNINGAR",
-            st.session_state["ai_notes"] or "(Inga anteckningar sparade.)",
-        ]
-        for rubrik, historik in (
-            ("AI-COACH — CHATTHISTORIK", exportdata["ai_chat_history"]),
-            ("JURIDIK — CHATTHISTORIK", exportdata["legal_chat_history"]),
-        ):
-            sammanfattning.extend(["", rubrik])
-            sammanfattning.extend(
-                f"{'Du' if post['role'] == 'user' else 'Peter’s Bot'}: {post['content']}"
-                for post in historik
-            )
-        sammanfattning.extend(["", "SPARADE DOKUMENT"])
-        for post in st.session_state["saved_docs"]:
-            sammanfattning.extend(
-                ["", f"--- {post['name']} ({post.get('type', 'fil')}) ---",
-                 post.get("text") or "(Bild sparad; ingen text extraherades.)"]
-            )
-        st.download_button(
-            "📄 Ladda ner sammanfattning som textfil",
-            data="\n".join(sammanfattning),
-            file_name="peters-bot-sammanfattning.txt",
-            mime="text/plain",
-            key="download_memory_summary",
-        )
-
-    with st.expander("🧠 Ändra AI-hjärna & regler", expanded=False):
-        st.text_area(
-            "Systeminstruktion",
-            key="ai_system_instruction",
-            height=180,
-            help="Ändringen används för kommande meddelanden i chatten.",
-        )
     ai_uppladdade_filer = st.file_uploader(
         "📎 Bifoga skärmdump, kvitto, flygpris eller problem",
         type=["jpg", "jpeg", "png", "webp"],
@@ -1137,7 +1266,7 @@ with tab_chat:
             "nämn viktiga belopp, datum och villkor, och ge konkreta nästa steg."
         )
 
-with tab_legal:
+if active_view == "legal":
     st.subheader("Juridik & Tviste-Assistent")
     st.caption(
         "Samla avtal, korrespondens och bevis i en aktiv ärendekontext. "
@@ -1293,7 +1422,7 @@ with tab_legal:
         with st.chat_message(meddelande["role"]):
             st.markdown(meddelande["content"])
 
-with tab_travel:
+if active_view == "travel":
    st.subheader("Smart vardags- och prissökning")
    st.caption(
        "Analysera resor och vardagsköp. Verifiera aktuella priser via direktsöklänkarna."
@@ -1442,7 +1571,7 @@ with tab_travel:
                except Exception as exc:
                    st.error(f"Prisanalysen kunde inte köras: {exc}")
 
-with tab_k4:
+if active_view == "k4":
     st.subheader("Affärslogg & preliminär K4-översikt")
     st.caption(
         "Registrera antal och pris per aktie i SEK. Beräkningen använder "
