@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 from duckduckgo_search import DDGS
 from docx import Document
@@ -27,11 +28,99 @@ from pypdf import PdfReader
 from streamlit.errors import StreamlitSecretNotFoundError
 
 
+def create_app_icon():
+    scale = 3
+    size = 512
+    gold = "#D4AF37"
+    canvas = Image.new("RGB", (size * scale, size * scale), "#070B14")
+    draw = ImageDraw.Draw(canvas)
+
+    def point(x, y):
+        return (int(x * scale), int(y * scale))
+
+    def points(vertices):
+        return [point(x, y) for x, y in vertices]
+
+    def box(left, top, right, bottom):
+        return (*point(left, top), *point(right, bottom))
+
+    draw.ellipse(
+        box(30, 30, 482, 482),
+        outline=gold,
+        width=4 * scale,
+    )
+    draw.ellipse(
+        box(47, 47, 465, 465),
+        outline="#705B25",
+        width=scale,
+    )
+    draw.polygon(
+        points(
+            [(256, 91), (399, 174), (399, 338), (256, 421), (113, 338), (113, 174)]
+        ),
+        outline=gold,
+        width=3 * scale,
+    )
+
+    baseline = 343
+    for x, top in [(174, 277), (224, 240), (274, 204), (324, 164)]:
+        draw.rounded_rectangle(
+            box(x, top, x + 24, baseline),
+            radius=5 * scale,
+            fill=gold,
+        )
+    chart = [(173, 261), (233, 227), (282, 185), (332, 148), (356, 151)]
+    draw.line(points(chart), fill="#F2D675", width=5 * scale, joint="curve")
+    draw.polygon(
+        points([(356, 151), (336, 145), (349, 166)]),
+        fill="#F2D675",
+    )
+    for x, y in chart[:-1]:
+        r = 5
+        draw.ellipse(
+            box(x - r, y - r, x + r, y + r),
+            fill="#070B14",
+            outline="#F2D675",
+            width=2 * scale,
+        )
+
+    return canvas.resize((size, size), Image.Resampling.LANCZOS)
+
+
+app_icon = create_app_icon()
+app_icon_png = io.BytesIO()
+app_icon.save(app_icon_png, format="PNG")
+app_icon_base64 = base64.b64encode(app_icon_png.getvalue()).decode("ascii")
+
 st.set_page_config(
     page_title="Pete's AI & Quant — Obsidian & Gold",
-    page_icon="✦",
+    page_icon=app_icon,
     layout="wide",
     initial_sidebar_state="collapsed",
+)
+
+components.html(
+    f"""
+    <script>
+    const appHead = window.parent.document.head;
+    let themeColor = appHead.querySelector('meta[name="theme-color"]');
+    if (!themeColor) {{
+        themeColor = document.createElement("meta");
+        appHead.appendChild(themeColor);
+    }}
+    themeColor.name = "theme-color";
+    themeColor.content = "#070B14";
+
+    let appleIcon = appHead.querySelector('link[rel="apple-touch-icon"]');
+    if (!appleIcon) {{
+        appleIcon = document.createElement("link");
+        appHead.appendChild(appleIcon);
+    }}
+    appleIcon.rel = "apple-touch-icon";
+    appleIcon.href = "data:image/png;base64,{app_icon_base64}";
+    </script>
+    """,
+    height=0,
 )
 
 st.markdown(
@@ -48,13 +137,16 @@ st.markdown(
         --gain: #34D399;
         --loss: #FB7185;
     }
-    html, body, [data-testid="stAppViewContainer"] {
+    html, body, .stApp, [data-testid="stHeader"] {
+        background-color: #070B14 !important;
+        color: #F8FAFC;
+    }
+    [data-testid="stAppViewContainer"] {
         background: #070B14;
         color: #F8FAFC;
     }
     .stApp {
-        background:
-            radial-gradient(ellipse at 50% -25%, #172338 0%, #070B14 58%);
+        background: #070B14 !important;
     }
     .block-container {
         max-width: 900px;
@@ -150,9 +242,12 @@ st.markdown(
     }
     .st-key-home_settings div.stButton > button {
         min-height: 3.3rem;
-        background: transparent;
-        border-color: rgba(212, 175, 55, .22);
-        color: var(--muted);
+        margin-top: .2rem;
+        border: 1px solid var(--gold);
+        background: linear-gradient(135deg, #D4AF37, #A7831E);
+        color: #070B14;
+        font-weight: 800;
+        box-shadow: 0 8px 24px rgba(212, 175, 55, .2);
     }
     .app-kicker {
         color: var(--gold);
