@@ -31,6 +31,14 @@ if GEMINI_API_KEY:
 
 LOG_FILE = Path(__file__).with_name("transaktionslogg_k4.csv")
 LOG_COLUMNS = ["Datum", "Börs", "Aktie", "Typ", "Antal", "Pris", "Valuta"]
+DEFAULT_AI_SYSTEM_INSTRUCTION = (
+    "Du är en erfaren svensk och europeisk aktieanalytiker och tradingcoach. "
+    "Svara rakt på sak med konkreta analyser, relevanta nyckeltal, trender och "
+    "möjliga affärsidéer. Förklara kort vad siffrorna betyder och lyft fram "
+    "möjligheter och risker som är direkt relevanta för frågan. Skilj fakta "
+    "från tolkningar och hitta inte på data; säg tydligt när aktuella uppgifter "
+    "saknas."
+)
 
 if not LOG_FILE.exists():
     pd.DataFrame(columns=LOG_COLUMNS).to_csv(LOG_FILE, index=False)
@@ -130,29 +138,62 @@ st.divider()
 tab1, tab2, tab3 = st.tabs(["🤖 AI-Coach", "⚙️ Robot & Regler", "📄 K4-Logg"])
 
 with tab1:
+    st.session_state.setdefault(
+        "ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION
+    )
+    st.session_state.setdefault("ai_chat_history", [])
+
+    with st.expander("🧠 Ändra AI-hjärna & regler"):
+        st.text_area(
+            "AI:ns systeminstruktion",
+            key="ai_system_instruction",
+            height=220,
+        )
+
     st.subheader("Fråga din AI-marknadsanalytiker")
-    user_q = st.text_input("Vad vill du analysera på Stockholmsbörsen eller i EU?")
-    if st.button("Analysera") and user_q:
+    for message in st.session_state.ai_chat_history:
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+
+    user_q = st.chat_input("Vad vill du analysera på Stockholmsbörsen eller i EU?")
+    if user_q:
         if not GEMINI_API_KEY:
             st.warning("Lägg in din GEMINI_API_KEY under Secrets för att aktivera AI-svaren.")
         else:
             with st.spinner("Analyserar marknaden..."):
-                 model = genai.GenerativeModel("gemini-3.5-flash-lite")
-
-
-                 prompt = (
-                    "Du är en erfaren svensk och europeisk aktieanalytiker och tradingcoach. "
-                    "Ge balanserad analys, lyft fram risker och vad användaren bör undersöka. "
-                    "Var tydlig med osäkerhet och att detta inte är personlig finansiell rådgivning. "
-                    f"Fråga: {user_q}"
-                )
-                 try:
-                    response = model.generate_content(prompt)
+                try:
+                    model = genai.GenerativeModel(
+                        "gemini-3.5-flash-lite",
+                        system_instruction=st.session_state.ai_system_instruction,
+                    )
+                    chat = model.start_chat(
+                        history=[
+                            {
+                                "role": (
+                                    "model"
+                                    if message["role"] == "assistant"
+                                    else message["role"]
+                                ),
+                                "parts": [message["content"]],
+                            }
+                            for message in st.session_state.ai_chat_history
+                        ]
+                    )
+                    response = chat.send_message(user_q)
                     if response.text:
-                        st.write(response.text)
+                        st.session_state.ai_chat_history.extend(
+                            [
+                                {"role": "user", "content": user_q},
+                                {"role": "assistant", "content": response.text},
+                            ]
+                        )
+                        with st.chat_message("user"):
+                            st.write(user_q)
+                        with st.chat_message("assistant"):
+                            st.write(response.text)
                     else:
                         st.error("AI-tjänsten returnerade inget textsvar.")
-                 except Exception as exc:
+                except Exception as exc:
                     st.error(f"Det gick inte att analysera frågan via Gemini: {exc}")
 
 with tab2:
