@@ -1,19 +1,23 @@
-import datetime
+import ast
+import datetime as dt
 import math
+import operator
 import os
 from pathlib import Path
 
 import google.generativeai as genai
+import numpy as np
 import pandas as pd
 import streamlit as st
 import yfinance as yf
-from ib_insync import IB, Stock, MarketOrder
+from streamlit.errors import StreamlitSecretNotFoundError
 
 
 st.set_page_config(
-    page_title="Min EU/SE AI-Trader",
-    page_icon="📈",
+    page_title="Obsidian & Gold",
+    page_icon="✦",
     layout="centered",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown(
@@ -27,418 +31,774 @@ st.markdown(
         --gain: #34D399;
         --loss: #FB7185;
     }
-    .stApp { background: radial-gradient(ellipse at 50% -18%, #1B2638 0%, #090D16 55%); }
-    .block-container { max-width: 960px; padding: 1.5rem 1.4rem 2rem; }
-    [data-testid="stHeader"], #MainMenu, footer { visibility: hidden; height: 0; }
-    h1, h2, h3 { letter-spacing: -0.035em; }
+    .stApp {
+        background:
+            radial-gradient(ellipse at 50% -18%, #1B2638 0%, #090D16 55%);
+    }
+    .block-container { max-width: 1040px; padding: 1.1rem 1rem 2rem; }
+    [data-testid="stHeader"], #MainMenu, footer {
+        visibility: hidden; height: 0;
+    }
+    h1, h2, h3 { letter-spacing: -.035em; }
     h1 { font-size: clamp(1.7rem, 5vw, 2.35rem); }
     [data-testid="stMetric"] {
         background: linear-gradient(145deg, #151E2D, #0E1521);
         border: 1px solid var(--steel);
         border-radius: 16px;
-        padding: 1rem 1.1rem;
+        padding: .9rem 1rem;
     }
     [data-testid="stMetricLabel"] { color: var(--muted); }
     [data-testid="stMetricValue"] { color: #F8FAFC; }
     [data-testid="stTabs"] [role="tablist"] {
-        gap: .45rem; border-bottom: 1px solid var(--steel);
+        gap: .35rem; border-bottom: 1px solid var(--steel);
     }
     [data-testid="stTabs"] button[role="tab"] {
-        border-radius: 11px 11px 0 0; padding: .7rem .85rem;
+        border-radius: 11px 11px 0 0; padding: .65rem .7rem;
+        white-space: nowrap;
     }
     [data-testid="stTabs"] button[aria-selected="true"] {
         color: var(--gold); border-bottom-color: var(--gold);
     }
-    div.stButton > button {
+    div.stButton > button, [data-testid="stFormSubmitButton"] button {
         width: 100%; min-height: 2.8rem; border-radius: 12px;
         border: 1px solid var(--steel); background: #111827;
         transition: border-color .15s ease, transform .15s ease;
     }
-    div.stButton > button:hover { border-color: var(--gold); color: var(--gold); }
-    [data-testid="stExpander"], [data-testid="stChatMessage"] {
+    div.stButton > button:hover,
+    [data-testid="stFormSubmitButton"] button:hover {
+        border-color: var(--gold); color: var(--gold);
+    }
+    [data-testid="stExpander"], [data-testid="stChatMessage"],
+    [data-testid="stForm"] {
         border: 1px solid var(--steel); border-radius: 16px;
         background: rgba(17, 24, 39, .78);
     }
     [data-testid="stChatInput"] { border-color: var(--steel); }
-    [data-testid="stDataFrame"], [data-testid="stAlert"] { border-radius: 14px; }
+    [data-testid="stDataFrame"], [data-testid="stAlert"] {
+        border-radius: 14px;
+    }
+    div[data-testid="stMarkdownContainer"] p { line-height: 1.55; }
     hr { border-color: #263244; }
+    .gold-text { color: var(--gold); }
+    .gain-text { color: var(--gain); font-weight: 700; }
+    .loss-text { color: var(--loss); font-weight: 700; }
     @media (max-width: 640px) {
-        .block-container { padding: .8rem .75rem 1.2rem; }
-        [data-testid="stMetric"] { padding: .75rem; }
-        [data-testid="stMetricValue"] { font-size: 1.35rem; }
-        [data-testid="stTabs"] button[role="tab"] { padding: .6rem .45rem; font-size: .82rem; }
+        .block-container { padding: .7rem .7rem 1.2rem; }
+        [data-testid="stMetric"] { padding: .7rem; }
+        [data-testid="stMetricValue"] { font-size: 1.25rem; }
+        [data-testid="stTabs"] [role="tablist"] {
+            overflow-x: auto; flex-wrap: nowrap;
+        }
+        [data-testid="stTabs"] button[role="tab"] {
+            padding: .58rem .45rem; font-size: .79rem;
+        }
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-
 LOG_FILE = Path(__file__).with_name("transaktionslogg_k4.csv")
-LOG_COLUMNS = ["Datum", "Börs", "Aktie", "Typ", "Antal", "Pris", "Valuta"]
+LOG_COLUMNS = ["Datum", "Aktie", "Typ", "Antal", "Pris_SEK"]
+TICKERS = [
+    ("Volvo B", "VOLV-B.ST", "Sverige", "SEK"),
+    ("Investor B", "INVE-B.ST", "Sverige", "SEK"),
+    ("Handelsbanken A", "SHB-A.ST", "Sverige", "SEK"),
+    ("Assa Abloy B", "ASSA-B.ST", "Sverige", "SEK"),
+    ("Ericsson B", "ERIC-B.ST", "Sverige", "SEK"),
+    ("Atlas Copco A", "ATCO-A.ST", "Sverige", "SEK"),
+    ("Evolution", "EVO.ST", "Sverige", "SEK"),
+    ("SAP", "SAP.DE", "Europa", "EUR"),
+    ("ASML", "ASML.AS", "Europa", "EUR"),
+    ("Novo Nordisk B", "NOVO-B.CO", "Europa", "DKK"),
+    ("Microsoft", "MSFT", "Globalt", "USD"),
+    ("Nvidia", "NVDA", "Globalt", "USD"),
+]
+SCANNER_MODES = [
+    "⚡ Statistisk Vändning (Z-Score & Mean Reversion)",
+    "🚀 Institutionellt Flöde (Momentum & Trend)",
+    "💰 Utdelnings- & Kvalitetsmaskin",
+]
+LEARNING_MODES = [
+    "🧮 Matte & Fysik (Steg-för-steg)",
+    "📖 Läs- & Textsammanfattare",
+    "🌍 Dagens Kunskapspiller (Vidga sinnet)",
+    "💡 Kloka Råd & Beslutshjälp",
+]
 DEFAULT_AI_SYSTEM_INSTRUCTION = (
-    "Du är en erfaren svensk och europeisk aktieanalytiker och tradingcoach. "
-    "Svara rakt på sak med konkreta analyser, relevanta nyckeltal, trender och "
-    "möjliga affärsidéer. Förklara kort vad siffrorna betyder och lyft fram "
-    "möjligheter och risker som är direkt relevanta för frågan. Skilj fakta "
-    "från tolkningar och hitta inte på data; säg tydligt när aktuella uppgifter "
-    "saknas."
+    "Du är Obsidian & Gold, en rak, frispråkig och saklig svensk AI-coach. "
+    "Svara på svenska med tydliga resonemang och konkreta exempel. Undvik "
+    "moralpredikningar, upprepningar och onödig jargong. Skilj på verifierade "
+    "uppgifter, beräkningar och osäkra antaganden; hitta aldrig på data. "
+    "Vid marknadsanalys tolkar du endast siffrorna användaren skickar och "
+    "beskriver signalernas antaganden och osäkerhet."
 )
-QUICK_PROMPTS = {
-    "📊 Marknadsläge SE/EU": (
-        "Ge en aktuell överblick över marknadsläget i Sverige och Europa. "
-        "Ta upp indextrend, sektorer som sticker ut, relevanta nyckeltal och "
-        "konkreta nivåer eller bevakningspunkter."
-    ),
-    "🎯 Hitta köplägen nu": (
-        "Identifiera konkreta potentiella köplägen bland svenska och europeiska "
-        "storbolag. Motivera varje idé med trend, värdering och tydliga "
-        "förutsättningar som skulle stärka eller försvaga caset."
-    ),
-    "🛡️ Granska min risk": (
-        "Hjälp mig granska riskerna i en portfölj eller affär. Ge en konkret "
-        "checklista för position, nedsida, koncentration, volatilitet och "
-        "händelserisk. Be om innehav och belopp om de saknas."
-    ),
-    "📰 Makro & Nyheter": (
-        "Sammanfatta de viktigaste makrohändelserna och nyheterna som påverkar "
-        "svenska och europeiska aktier. Skilj tydligt på bekräftade fakta och "
-        "tolkning, och förklara möjliga effekter på räntor, valutor och sektorer."
-    ),
-}
-POPULAR_ASSETS = {
-    "VOLV B": ("Sverige (SFB - SEK)", "VOLV-B.ST"),
-    "INVE B": ("Sverige (SFB - SEK)", "INVE-B.ST"),
-    "ERIC B": ("Sverige (SFB - SEK)", "ERIC-B.ST"),
-    "SAP": ("Tyskland/EU (IBIS - EUR)", "SAP.DE"),
-    "ASML": ("Tyskland/EU (IBIS - EUR)", "ASML.AS"),
-}
-
-if not LOG_FILE.exists():
-    pd.DataFrame(columns=LOG_COLUMNS).to_csv(LOG_FILE, index=False)
 
 
-@st.cache_data(ttl=300)
-def hamta_kursdata(symbol):
-    history = yf.Ticker(symbol).history(period="3mo", interval="1d")
-    if history.empty or "Close" not in history:
-        return [], None
-    closes = history["Close"].dropna()
-    if closes.empty:
-        return [], None
-    return [(date, float(value)) for date, value in closes.items()], float(closes.iloc[-1])
-
-
-@st.cache_data(ttl=300)
-def hamta_eursek():
-    history = yf.Ticker("EURSEK=X").history(period="5d", interval="1d")
-    closes = history["Close"].dropna() if not history.empty else pd.Series(dtype=float)
-    if closes.empty:
-        return None
-    return float(closes.iloc[-1])
-
-
-def simulerad_kurskurva():
-    today = datetime.date.today()
-    points = []
-    for day in range(60):
-        value = 100 + day * 0.12 + math.sin(day / 4) * 2 + math.sin(day / 9) * 1.2
-        points.append((today - datetime.timedelta(days=59 - day), value))
-    return points
-
-
-def connect_paper_ibkr():
-    ib = IB()
+def hamta_api_nyckel():
     try:
-        ib.connect("127.0.0.1", 7497, clientId=1, timeout=2)
-        return ib, ""
-    except Exception as exc:
-        ib.disconnect()
-        return None, str(exc)
+        return st.secrets.get("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY", "")
+    except StreamlitSecretNotFoundError:
+        return os.getenv("GEMINI_API_KEY", "")
 
 
-def append_filled_trade(trade, ticker, exchange, currency):
-    filled_quantity = int(trade.orderStatus.filled)
-    fill_price = trade.orderStatus.avgFillPrice
-    if filled_quantity <= 0 or not fill_price or not math.isfinite(fill_price):
-        return
-
-    row = pd.DataFrame(
-        [
-            {
-                "Datum": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "Börs": exchange,
-                "Aktie": ticker,
-                "Typ": "KÖP",
-                "Antal": filled_quantity,
-                "Pris": fill_price,
-                "Valuta": currency,
-            }
-        ],
-        columns=LOG_COLUMNS,
+def hamta_ai_modell(systeminstruktion=None):
+    api_nyckel = hamta_api_nyckel()
+    if not api_nyckel:
+        raise RuntimeError(
+            "Lägg till GEMINI_API_KEY i Streamlit Secrets eller som miljövariabel."
+        )
+    genai.configure(api_key=api_nyckel)
+    safety_settings = [
+        {"category": category, "threshold": "BLOCK_NONE"}
+        for category in (
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT",
+        )
+    ]
+    return genai.GenerativeModel(
+        "gemini-3.5-flash-lite",
+        system_instruction=systeminstruktion or DEFAULT_AI_SYSTEM_INSTRUCTION,
+        safety_settings=safety_settings,
     )
-    row.to_csv(LOG_FILE, mode="a", header=False, index=False)
 
 
-def kor_handelsregel(ib, ticker, exchange, currency, max_belopp, stop_loss_pct):
-    contract = Stock(ticker.strip(), exchange, currency)
-    qualified = ib.qualifyContracts(contract)
-    if not qualified:
-        return "IBKR kunde inte verifiera aktiesymbolen."
+@st.cache_data(ttl=900, show_spinner=False)
+def hamta_ett_arsdata(symbol):
+    data = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
+    if data.empty:
+        return pd.DataFrame()
+    data = data.rename(columns=str.title)
+    needed = ["Close", "High", "Low"]
+    if any(column not in data.columns for column in needed):
+        return pd.DataFrame()
+    return data[needed].dropna()
 
-    market_data = ib.reqMktData(contract, "", False, False)
-    ib.sleep(2)
-    price = market_data.last if market_data.last and market_data.last > 0 else market_data.close
 
-    if not price or not math.isfinite(price) or price <= 0:
-        return "Kunde inte hämta ett giltigt pris. Kontrollera marknadsdata hos IBKR."
+@st.cache_data(ttl=3600, show_spinner=False)
+def hamta_kvalitetsdata(symbol):
+    info = yf.Ticker(symbol).info
 
-    quantity = int(max_belopp // price)
-    if quantity < 1:
-        return "Maxbeloppet räcker inte till en aktie vid aktuell kurs."
+    def procent(key):
+        value = info.get(key)
+        return float(value) * 100 if isinstance(value, (int, float)) else np.nan
 
-    trade = ib.placeOrder(contract, MarketOrder("BUY", quantity))
-    trade.filledEvent += lambda filled_trade: append_filled_trade(
-        filled_trade, ticker.strip(), exchange, currency
+    return {
+        "utdelning": procent("dividendYield"),
+        "roe": procent("returnOnEquity"),
+        "marginal": procent("profitMargins"),
+        "skuld": float(info["debtToEquity"])
+        if isinstance(info.get("debtToEquity"), (int, float))
+        else np.nan,
+    }
+
+
+def berakna_indikatorer(data):
+    if data.empty or len(data) < 200:
+        raise ValueError("Minst 200 handelsdagar behövs för att beräkna MA200.")
+
+    close = data["Close"].astype(float)
+    high = data["High"].astype(float)
+    low = data["Low"].astype(float)
+    mean20 = close.rolling(20).mean()
+    std20 = close.rolling(20).std(ddof=0).replace(0, np.nan)
+    zscore = (close - mean20) / std20
+
+    change = close.diff()
+    gain = change.clip(lower=0).ewm(alpha=1 / 14, min_periods=14).mean()
+    loss = -change.clip(upper=0).ewm(alpha=1 / 14, min_periods=14).mean()
+    relative_strength = gain / loss.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + relative_strength))
+    rsi = rsi.where(loss.ne(0), 100).where(gain.ne(0), 0)
+
+    previous_close = close.shift(1)
+    true_range = pd.concat(
+        [high - low, (high - previous_close).abs(), (low - previous_close).abs()],
+        axis=1,
+    ).max(axis=1)
+    atr = true_range.rolling(14).mean()
+    frame = pd.DataFrame(
+        {
+            "Close": close,
+            "ZScore": zscore,
+            "RSI": rsi,
+            "MA50": close.rolling(50).mean(),
+            "MA200": close.rolling(200).mean(),
+            "ATR": atr,
+        }
     )
-    ib.sleep(3)
+    return frame
 
-    stop_price = price * (1 - stop_loss_pct / 100)
-    if trade.orderStatus.status == "Filled":
-        fill_price = trade.orderStatus.avgFillPrice or price
-        stop_price = fill_price * (1 - stop_loss_pct / 100)
+
+def signalfunktion(frame, mode):
+    if "Statistisk Vändning" in mode:
+        return (frame["ZScore"] <= -1.0) & (frame["RSI"] <= 40)
+    if "Institutionellt Flöde" in mode:
         return (
-            f"Köpet fylldes: {quantity} st {ticker.strip()} till cirka "
-            f"{fill_price:.2f} {currency}. Beräknad stop-loss-nivå: "
-            f"{stop_price:.2f} {currency} (-{stop_loss_pct}%)."
+            (frame["Close"] > frame["MA50"])
+            & (frame["MA50"] > frame["MA200"])
+            & frame["RSI"].between(45, 70)
         )
-
     return (
-        f"Ordern skickades till IBKR men är ännu inte fylld "
-        f"(status: {trade.orderStatus.status}). Den loggas i K4 när den fylls. "
-        f"Beräknad stop-loss-nivå från senast visad kurs: {stop_price:.2f} {currency}. "
-        "Stop-loss-nivån visas som beräkning; ingen separat stop-order läggs."
+        (frame["Close"] > frame["MA200"])
+        & (frame["RSI"] >= 40)
+        & (frame["RSI"] <= 68)
     )
 
 
-if "ibkr" not in st.session_state:
-    st.session_state.ibkr, st.session_state.ibkr_error = connect_paper_ibkr()
-ib = st.session_state.ibkr
-
-st.title("📈 Min AI-Tradingbot (SE & EU)")
-if ib and ib.isConnected():
-    st.caption("🟢 Ansluten till IBKR · Paper Trading · port 7497")
-else:
-    st.caption("🟡 Demoläge · redo för test & AI-analys")
-
-col1, col2 = st.columns(2)
-with col1:
-    st.metric(label="Totalt Kapital", value="104 250 SEK", delta="+4 250 SEK (+4.2%)")
-with col2:
-    st.metric(label="Dagens Resultat", value="+680 SEK", delta="↑ 0.65%")
-
-st.divider()
-tab1, tab2, tab3 = st.tabs(["🤖 AI-Coach", "⚙️ Robot & Regler", "📄 K4-Logg"])
-
-with tab1:
-    st.session_state.setdefault(
-        "ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION
+def berakna_tradingstatistik(data, mode):
+    indicators = berakna_indikatorer(data)
+    signals = signalfunktion(indicators, mode)
+    future_return = indicators["Close"].shift(-20) / indicators["Close"] - 1
+    valid = signals & future_return.notna()
+    start = max(0, len(indicators) - 250)
+    selected = future_return.iloc[start:][valid.iloc[start:]]
+    hit_rate = float((selected > 0).mean() * 100) if not selected.empty else 0.0
+    wins = selected[selected > 0]
+    losses = selected[selected < 0]
+    payoff = (
+        float(wins.mean() / abs(losses.mean()))
+        if not wins.empty and not losses.empty and losses.mean() != 0
+        else 0.0
     )
-    st.session_state.setdefault("ai_chat_history", [])
+    probability = float((selected > 0).mean()) if not selected.empty else 0.0
+    kelly = max(0.0, probability - (1 - probability) / payoff) / 2 if payoff else 0.0
 
-    st.markdown("#### Snabbanalys")
-    prompt_columns = st.columns(4)
-    quick_prompt = None
-    for column, (label, prompt) in zip(prompt_columns, QUICK_PROMPTS.items()):
-        if column.button(label, key=f"quick_{label}"):
-            quick_prompt = prompt
+    current = indicators.iloc[-1]
+    close = float(current["Close"])
+    atr = float(current["ATR"])
+    if not math.isfinite(atr) or atr <= 0:
+        raise ValueError("ATR kunde inte beräknas för senaste handelsdagen.")
+    one_year_return = float(data["Close"].iloc[-1] / data["Close"].iloc[0] - 1)
+    target_return = float(np.clip(one_year_return, -0.5, 1.0))
+    target = close * (1 + target_return)
+    stop = max(0.01, close - 2 * atr)
+    buy_low = max(0.01, close - 0.5 * atr)
+    buy_high = close + 0.25 * atr
+    reward_risk = max(0.0, target - close) / (close - stop) if close > stop else 0.0
+    return {
+        "indikatorer": indicators,
+        "kurs": close,
+        "zscore": float(current["ZScore"]),
+        "rsi": float(current["RSI"]),
+        "ma50": float(current["MA50"]),
+        "ma200": float(current["MA200"]),
+        "atr": atr,
+        "traff": hit_rate,
+        "antal_signal": int(len(selected)),
+        "kopzon_lag": buy_low,
+        "kopzon_hog": buy_high,
+        "stop": stop,
+        "mal": target,
+        "risk_reward": reward_risk,
+        "halv_kelly": kelly * 100,
+    }
 
-    with st.expander("🧠 Ändra AI-hjärna & regler"):
-        st.text_area(
-            "AI:ns systeminstruktion",
-            key="ai_system_instruction",
-            height=220,
+
+def kor_quantanalys(mode):
+    resultat = []
+    misslyckade = []
+    for namn, symbol, marknad, valuta in TICKERS:
+        try:
+            data = hamta_ett_arsdata(symbol)
+            if data.empty:
+                misslyckade.append(f"{symbol}: ingen historik")
+                continue
+            statistik = berakna_tradingstatistik(data, mode)
+            if "Kvalitetsmaskin" in mode:
+                try:
+                    quality = hamta_kvalitetsdata(symbol)
+                except Exception:
+                    quality = {
+                        "utdelning": np.nan,
+                        "roe": np.nan,
+                        "marginal": np.nan,
+                        "skuld": np.nan,
+                    }
+                    misslyckade.append(
+                        f"{symbol}: fundamentadata saknas; kvalitetsmått visas som N/A"
+                    )
+                quality_score = sum(
+                    [
+                        quality["utdelning"] > 0,
+                        quality["roe"] >= 10,
+                        quality["marginal"] >= 10,
+                        quality["skuld"] <= 200,
+                    ]
+                )
+                statistik.update(quality)
+                statistik["kvalitetspoang"] = int(quality_score)
+            resultat.append(
+                {
+                    "Bolag": namn,
+                    "Ticker": symbol,
+                    "Marknad": marknad,
+                    "Valuta": valuta,
+                    **{key: value for key, value in statistik.items() if key != "indikatorer"},
+                }
+            )
+        except (ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
+            misslyckade.append(f"{symbol}: {exc}")
+        except Exception as exc:
+            misslyckade.append(f"{symbol}: kursdatafel ({exc})")
+    return resultat, misslyckade
+
+
+def formattera_marknadsunderlag(resultat, mode):
+    if not resultat:
+        return ""
+    frame = pd.DataFrame(resultat).sort_values(
+        ["traff", "risk_reward"], ascending=[False, False]
+    )
+    kolumner = [
+        "Bolag", "Ticker", "Marknad", "Valuta", "kurs", "zscore", "rsi", "ma50",
+        "ma200", "atr", "traff", "antal_signal", "kopzon_lag",
+        "kopzon_hog", "stop", "mal", "risk_reward", "halv_kelly",
+    ]
+    for column in ("utdelning", "roe", "marginal", "skuld", "kvalitetspoang"):
+        if column in frame.columns:
+            kolumner.append(column)
+    return (
+        f"Strategiläge: {mode}\n"
+        "Data är historiska dagskurser, inte realtidskurser. Träffsäkerhet är "
+        "andel positiva 20-handelsdagarsutfall bland historiska signaler.\n"
+        + frame[kolumner].head(6).to_string(index=False, float_format=lambda x: f"{x:.3f}")
+    )
+
+
+def kor_gemini(prompt, systeminstruktion=None):
+    model = hamta_ai_modell(systeminstruktion)
+    response = model.generate_content(prompt)
+    if not response.text:
+        raise RuntimeError("AI-tjänsten returnerade inget textsvar.")
+    return response.text
+
+
+def rakna_uttryck(uttryck):
+    operatorer = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.Pow: operator.pow,
+        ast.Mod: operator.mod,
+    }
+
+    def berakna(node):
+        if isinstance(node, ast.Expression):
+            return berakna(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = berakna(node.operand)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.BinOp) and type(node.op) in operatorer:
+            left, right = berakna(node.left), berakna(node.right)
+            if isinstance(node.op, ast.Pow) and abs(right) > 12:
+                raise ValueError("Exponenten får vara högst 12.")
+            if isinstance(node.op, ast.Div) and right == 0:
+                raise ValueError("Det går inte att dividera med noll.")
+            return operatorer[type(node.op)](left, right)
+        raise ValueError("Använd endast tal, parenteser och +, -, *, /, %, **.")
+
+    parsed = ast.parse(uttryck, mode="eval")
+    result = berakna(parsed)
+    if not math.isfinite(result):
+        raise ValueError("Uttrycket gav inget ändligt tal.")
+    return result
+
+
+def las_transaktioner():
+    if not LOG_FILE.exists():
+        return pd.DataFrame(columns=LOG_COLUMNS)
+    data = pd.read_csv(LOG_FILE)
+    if "Pris_SEK" not in data.columns and "Pris" in data.columns:
+        currency = data.get("Valuta", pd.Series("SEK", index=data.index))
+        currency = currency.fillna("SEK").astype(str).str.upper()
+        if not currency.eq("SEK").all():
+            raise ValueError(
+                "Den äldre loggen innehåller affärer i annan valuta än SEK. "
+                "Konvertera dem till historiskt SEK-pris innan K4-beräkning."
+            )
+        data["Pris_SEK"] = data["Pris"]
+    if "Typ" in data.columns:
+        data["Typ"] = (
+            data["Typ"].astype(str).str.strip().str.upper()
+            .replace({"KÖP": "Köp", "SÄLJ": "Sälj"})
         )
+    for column in LOG_COLUMNS:
+        if column not in data.columns:
+            data[column] = pd.NA
+    data["Antal"] = pd.to_numeric(data["Antal"], errors="coerce")
+    data["Pris_SEK"] = pd.to_numeric(data["Pris_SEK"], errors="coerce")
+    data["Datum"] = pd.to_datetime(data["Datum"], errors="coerce")
+    return data.dropna(subset=["Datum", "Aktie", "Typ", "Antal", "Pris_SEK"])
 
-    st.subheader("Fråga din AI-marknadsanalytiker")
+
+def bygg_portfolj(transaktioner):
+    innehav = {}
+    realiserade = []
+    if transaktioner.empty:
+        return innehav, pd.DataFrame()
+    sorterad = transaktioner.sort_values("Datum", kind="stable")
+    for _, rad in sorterad.iterrows():
+        ticker = str(rad["Aktie"]).strip().upper()
+        typ = str(rad["Typ"]).strip()
+        antal = float(rad["Antal"])
+        pris = float(rad["Pris_SEK"])
+        position = innehav.setdefault(ticker, {"antal": 0.0, "omkostnad": 0.0})
+        if typ == "Köp":
+            nytt_antal = position["antal"] + antal
+            position["omkostnad"] = (
+                position["omkostnad"] * position["antal"] + pris * antal
+            ) / nytt_antal
+            position["antal"] = nytt_antal
+        elif typ == "Sälj" and position["antal"] >= antal:
+            vinst = (pris - position["omkostnad"]) * antal
+            realiserade.append(
+                {
+                    "Datum": rad["Datum"],
+                    "Aktie": ticker,
+                    "Typ": "A",
+                    "Försäljningspris_SEK": pris * antal,
+                    "Omkostnadsbelopp_SEK": position["omkostnad"] * antal,
+                    "Vinst_förlust_SEK": vinst,
+                }
+            )
+            position["antal"] -= antal
+            if position["antal"] <= 1e-10:
+                position["antal"] = 0.0
+                position["omkostnad"] = 0.0
+        else:
+            raise ValueError(
+                f"Loggen innehåller en försäljning av fler {ticker}-aktier än "
+                "det registrerade innehavet."
+            )
+    return innehav, pd.DataFrame(realiserade)
+
+
+st.title("✦ Obsidian & Gold")
+st.caption("Kvantitativ marknadsanalys · kunskap · personlig AI-coach")
+
+tab_quant, tab_knowledge, tab_chat, tab_k4 = st.tabs(
+    [
+        "🧠 Medallion Quant-Scanner",
+        "🎓 Kunskap & Tankestöd",
+        "🤖 AI-Coach",
+        "📄 K4-Deklaration & Logg",
+    ]
+)
+
+with tab_quant:
+    st.subheader("Kvantitativ marknadsskanner")
+    st.caption(
+        "Ett års historik från Yahoo Finance · 20-dagars framåtblick i backtestet. "
+        "Modellnivåer är beräkningar, inte prognoser."
+    )
+    st.session_state.setdefault("scanner_mode", SCANNER_MODES[0])
+    mode_columns = st.columns(3)
+    for column, mode in zip(mode_columns, SCANNER_MODES):
+        if column.button(mode, key=f"mode_{mode}"):
+            st.session_state["scanner_mode"] = mode
+    selected_mode = st.radio(
+        "Vald analysmotor",
+        SCANNER_MODES,
+        key="scanner_mode",
+        horizontal=False,
+        label_visibility="collapsed",
+    )
+    if st.button("Kör Quant-analys på marknaden", type="primary"):
+        with st.spinner("Hämtar ett års historik och räknar indikatorer..."):
+            records, errors = kor_quantanalys(selected_mode)
+        st.session_state["quant_records"] = records
+        st.session_state["quant_errors"] = errors
+        st.session_state["quant_mode"] = selected_mode
+
+    if st.session_state.get("quant_records") is not None:
+        records = st.session_state["quant_records"]
+        errors = st.session_state["quant_errors"]
+        if records:
+            table = pd.DataFrame(records).sort_values(
+                ["traff", "risk_reward"], ascending=[False, False]
+            )
+            view = table[
+                [
+                    "Bolag", "Ticker", "Valuta", "kurs", "zscore", "rsi", "ma50", "ma200",
+                    "atr", "traff", "kopzon_lag", "kopzon_hog", "stop", "mal",
+                    "risk_reward", "halv_kelly",
+                ]
+            ].rename(
+                columns={
+                    "kurs": "Kurs",
+                    "zscore": "Z-Score",
+                    "rsi": "RSI",
+                    "ma50": "MA50",
+                    "ma200": "MA200",
+                    "atr": "ATR",
+                    "traff": "Träff %",
+                    "kopzon_lag": "Köpzon från",
+                    "kopzon_hog": "Köpzon till",
+                    "stop": "ATR-stop",
+                    "mal": "12 mån mål",
+                    "risk_reward": "Risk/Reward",
+                    "halv_kelly": "Halv-Kelly %",
+                }
+            )
+            if "utdelning" in table.columns:
+                quality_columns = {
+                    "utdelning": "Utdelning %",
+                    "roe": "ROE %",
+                    "marginal": "Vinstmarginal %",
+                    "skuld": "Skuld / eget kapital",
+                    "kvalitetspoang": "Kvalitetspoäng / 4",
+                }
+                for column, label in quality_columns.items():
+                    if column in table.columns:
+                        view[label] = table[column]
+            st.dataframe(view, hide_index=True, width="stretch")
+            st.caption(
+                "Backtestträff = andel positiva 20-handelsdagarsutfall bland "
+                "historiska signaler (högst 250 datapunkter). Halv-Kelly är "
+                "teoretisk och beror på samma begränsade historik."
+            )
+            prompt = (
+                "Analysera följande marknadsdata strikt på svenska. Inled med "
+                "en kort handlingsplan och ge varje kandidat en av dessa "
+                "indikatorbaserade statusetiketter: 🟢 STARK KÖPSIGNAL, "
+                "🟡 AVVAKTA eller 🔴 SÄLJ / TA VINST. Motivera varje etikett "
+                "med Z-Score, RSI, trend, risk/reward och backtestunderlag. "
+                "Hitta inte på nyheter eller fundamenta. Påpeka uttryckligen "
+                "när historik eller signalantal är otillräckligt. "
+                "Datan är inte en garanti för framtida utfall.\n\n"
+                + formattera_marknadsunderlag(records, selected_mode)
+            )
+            if st.button("Skapa AI-handlingsplan", key="quant_ai"):
+                with st.spinner("Gemini tolkar kandidatlistan..."):
+                    try:
+                        st.session_state["quant_plan"] = kor_gemini(prompt)
+                    except Exception as exc:
+                        st.error(f"AI-analysen misslyckades: {exc}")
+            if st.session_state.get("quant_plan"):
+                st.markdown(st.session_state["quant_plan"])
+        else:
+            st.warning("Ingen användbar historik kunde hämtas för bolagen.")
+        if errors:
+            with st.expander(f"Datakällor som inte svarade ({len(errors)})"):
+                st.write("\n".join(errors))
+
+with tab_knowledge:
+    st.subheader("Lär dig, förstå och tänk klarare")
+    learning_mode = st.radio(
+        "Välj läge", LEARNING_MODES, horizontal=False, key="learning_mode"
+    )
+    if "Kunskapspiller" in learning_mode:
+        st.write(
+            "En ny kort insikt inom fysik, matematik, historia, psykologi eller "
+            "universum – förklarad utan onödigt fackspråk."
+        )
+        if st.button("Ge mig dagens nya insikt", type="primary"):
+            with st.spinner("Letar fram en ny idé..."):
+                try:
+                    st.markdown(
+                        kor_gemini(
+                            "Ge en kort, spännande och lättbegriplig insikt inom "
+                            "fysik, matematik, historia, psykologi eller universum. "
+                            "Förklara den med ett konkret vardagsexempel och avsluta "
+                            "med en fråga att fundera på. Svara på svenska."
+                        )
+                    )
+                except Exception as exc:
+                    st.error(f"Kunde inte hämta insikten: {exc}")
+    else:
+        study_text = st.text_area(
+            "Skriv en fråga, klistra in en text eller beskriv ett problem",
+            height=190,
+            placeholder="Exempel: Varför blir 1/3 + 1/4 inte 2/7?",
+            key="study_text",
+        )
+        if st.button("Förklara & Lös åt mig", type="primary"):
+            if not study_text.strip():
+                st.info("Skriv en fråga eller text först.")
+            else:
+                mode_instructions = {
+                    LEARNING_MODES[0]: "Lös uppgiften steg för steg med enkla ord, visa mellanled och ge ett vardagsexempel.",
+                    LEARNING_MODES[1]: "Sammanfatta textens huvudidéer, viktiga detaljer och slutsats. Hitta inte på innehåll.",
+                    LEARNING_MODES[3]: "Hjälp användaren väga alternativen strukturerat. Lyft antaganden, för- och nackdelar samt ett konkret nästa steg.",
+                }
+                with st.spinner("Tänker igenom frågan..."):
+                    try:
+                        st.markdown(
+                            kor_gemini(
+                                f"{mode_instructions[learning_mode]}\n\n"
+                                f"Fråga eller text:\n{study_text}"
+                            )
+                        )
+                    except Exception as exc:
+                        st.error(f"Kunde inte skapa en förklaring: {exc}")
+
+        with st.expander("🧮 Enkelt räkneverktyg"):
+            expression = st.text_input(
+                "Räkna med +, -, *, /, %, ** och parenteser",
+                placeholder="(12 + 8) * 1.25",
+            )
+            if st.button("Räkna ut", key="calculator"):
+                try:
+                    st.metric("Svar", f"{rakna_uttryck(expression):,.8g}")
+                except (SyntaxError, ValueError, OverflowError, ZeroDivisionError) as exc:
+                    st.error(f"Kontrollera uttrycket: {exc}")
+
+with tab_chat:
+    st.subheader("Din AI-coach")
+    st.session_state.setdefault("ai_system_instruction", DEFAULT_AI_SYSTEM_INSTRUCTION)
+    st.session_state.setdefault("ai_chat_history", [])
+    with st.expander("🧠 Ändra AI-hjärna & regler", expanded=False):
+        st.text_area(
+            "Systeminstruktion",
+            key="ai_system_instruction",
+            height=180,
+            help="Ändringen används för kommande meddelanden i chatten.",
+        )
     for message in st.session_state.ai_chat_history:
         with st.chat_message(message["role"]):
-            st.write(message["content"])
-
-    typed_question = st.chat_input(
-        "Vad vill du analysera på Stockholmsbörsen eller i EU?"
-    )
-    user_q = quick_prompt or typed_question
-    if user_q:
-        if not GEMINI_API_KEY:
-            st.warning("Lägg in din GEMINI_API_KEY under Secrets för att aktivera AI-svaren.")
-        else:
-            with st.spinner("Analyserar marknaden..."):
+            st.markdown(message["content"])
+    question = st.chat_input("Skriv vad du vill utforska...")
+    if question:
+        st.session_state.ai_chat_history.append(
+            {"role": "user", "content": question}
+        )
+        with st.chat_message("user"):
+            st.markdown(question)
+        with st.chat_message("assistant"):
+            with st.spinner("Formulerar ett svar..."):
                 try:
-                    model = genai.GenerativeModel(
-                        "gemini-3.5-flash-lite",
-                        system_instruction=st.session_state.ai_system_instruction,
+                    answer = kor_gemini(
+                        "\n\n".join(
+                            f"{'Användare' if item['role'] == 'user' else 'Coach'}: "
+                            f"{item['content']}"
+                            for item in st.session_state.ai_chat_history
+                        ),
+                        st.session_state.ai_system_instruction,
                     )
-                    chat = model.start_chat(
-                        history=[
-                            {
-                                "role": (
-                                    "model"
-                                    if message["role"] == "assistant"
-                                    else message["role"]
-                                ),
-                                "parts": [message["content"]],
-                            }
-                            for message in st.session_state.ai_chat_history
-                        ]
+                    st.markdown(answer)
+                    st.session_state.ai_chat_history.append(
+                        {"role": "assistant", "content": answer}
                     )
-                    response = chat.send_message(user_q)
-                    if response.text:
-                        st.session_state.ai_chat_history.extend(
-                            [
-                                {"role": "user", "content": user_q},
-                                {"role": "assistant", "content": response.text},
-                            ]
-                        )
-                        with st.chat_message("user"):
-                            st.write(user_q)
-                        with st.chat_message("assistant"):
-                            st.write(response.text)
-                    else:
-                        st.error("AI-tjänsten returnerade inget textsvar.")
                 except Exception as exc:
-                    st.error(f"Det gick inte att analysera frågan via Gemini: {exc}")
+                    st.error(f"AI-chatten kunde inte svara: {exc}")
 
-with tab2:
-    st.subheader("Automatiska köp- & säljregler")
-    st.info(
-        "Appen använder endast IBKR Paper Trading (port 7497). "
-        "Demoläge skickar inga ordrar. Stop-loss visas som beräknad nivå "
-        "och placeras inte automatiskt som separat order."
+with tab_k4:
+    st.subheader("Affärslogg & preliminär K4-översikt")
+    st.caption(
+        "Registrera antal och pris per aktie i SEK. Beräkningen använder "
+        "genomsnittligt omkostnadsbelopp per aktie."
     )
-    markets = ["Sverige (SFB - SEK)", "Tyskland/EU (IBIS - EUR)"]
-    st.session_state.setdefault("market_select", markets[0])
-    st.session_state.setdefault("ticker_input", "VOLV B")
-    st.markdown("#### Snabbval · populära aktier")
-    asset_columns = st.columns(5)
-    for column, asset in zip(asset_columns, POPULAR_ASSETS):
-        if column.button(asset, key=f"asset_{asset}"):
-            market_name, _ = POPULAR_ASSETS[asset]
-            st.session_state["market_select"] = market_name
-            st.session_state["ticker_input"] = asset
+    with st.form("trade_form", clear_on_submit=True):
+        trade_columns = st.columns(2)
+        with trade_columns[0]:
+            trade_date = st.date_input("Affärsdatum", value=dt.date.today())
+            ticker = st.text_input("Aktie / ticker").strip().upper()
+            trade_type = st.selectbox("Transaktion", ["Köp", "Sälj"])
+        with trade_columns[1]:
+            quantity = st.number_input("Antal aktier", min_value=0.000001, value=1.0)
+            price_sek = st.number_input("Pris per aktie (SEK)", min_value=0.000001, value=1.0)
+        save_trade = st.form_submit_button("Registrera affär")
 
-    market = st.selectbox("Välj marknad", markets, key="market_select")
-    ticker = st.text_input(
-        "Aktiesymbol (t.ex. VOLV B, ERIC B eller SAP)", key="ticker_input"
-    )
-    currency = "SEK" if "Sverige" in market else "EUR"
-    max_amount = st.number_input(
-        f"Maxbelopp per affär ({currency})", min_value=500, value=5000, step=500
-    )
-    stop_loss = st.slider("Automatisk Stop-Loss (%)", 1, 15, 3)
-
-    selected_asset = POPULAR_ASSETS.get(ticker.strip().upper())
-    if selected_asset:
-        chart_symbol = selected_asset[1]
-    else:
-        chart_symbol = ticker.strip().upper().replace(" ", "-")
-        chart_symbol += ".ST" if "Sverige" in market else ".DE"
+    logg_giltig = True
     try:
-        price_history, latest_price = hamta_kursdata(chart_symbol)
-    except Exception as exc:
-        price_history, latest_price = [], None
-        st.caption(f"Kursdata kunde inte hämtas ({exc}); visar simulerad demokurva.")
+        transactions = las_transaktioner()
+    except (OSError, ValueError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+        st.error(f"Kunde inte läsa transaktionsloggen: {exc}")
+        transactions = pd.DataFrame(columns=LOG_COLUMNS)
+        logg_giltig = False
 
-    if price_history:
-        chart_points = price_history
-        st.caption(f"3 månaders kursdata · {chart_symbol} · Yahoo Finance")
-    else:
-        chart_points = simulerad_kurskurva()
-        st.caption("Simulerad demokurva · ingen aktuell kursdata tillgänglig")
-    chart = pd.DataFrame(chart_points, columns=["Datum", f"Kurs ({currency})"]).set_index("Datum")
-    st.line_chart(chart, y_label=f"Kurs ({currency})", color="#D4AF37")
-
-    st.markdown("#### Risk / reward · innan order")
-    if currency == "EUR":
-        try:
-            eursek = hamta_eursek()
-        except Exception as exc:
-            eursek = None
-            st.caption(f"Valutakurs kunde inte hämtas ({exc}); använder uppskattning 11,00 SEK/EUR.")
-        if eursek is None:
-            eursek = 11.0
-            st.caption("Valutakurs uppskattad till 11,00 SEK/EUR för kalkylen.")
+    if save_trade:
+        if not logg_giltig:
+            st.error("Rätta eller konvertera den befintliga loggen innan du lägger till affärer.")
+        elif not ticker:
+            st.error("Ange en aktie eller ticker.")
         else:
-            st.caption(f"Omräkning från livekurs: 1 EUR = {eursek:.2f} SEK.")
-    else:
-        eursek = 1.0
-
-    entry_price = st.number_input(
-        f"Beräknad ingångskurs ({currency})",
-        min_value=0.0,
-        value=float(latest_price) if latest_price else 0.0,
-        step=0.1,
-        format="%.2f",
-    )
-    if entry_price > 0:
-        units = int(max_amount // entry_price)
-        if units > 0:
-            position_value_sek = units * entry_price * eursek
-            risk_sek = position_value_sek * stop_loss / 100
-            reward_sek = risk_sek * 2
-            stop_price = entry_price * (1 - stop_loss / 100)
-            target_price = entry_price * (1 + stop_loss * 2 / 100)
-            risk_cols = st.columns(3)
-            risk_cols[0].metric(
-                f"Position · {position_value_sek:,.0f} SEK", f"{units} st"
-            )
-            risk_cols[1].metric(
-                "Risk vid stop",
-                f"−{risk_sek:,.0f} SEK",
-                f"−{stop_loss}% · stop {stop_price:.2f} {currency}",
-            )
-            risk_cols[2].metric(
-                "Möjlig reward · 2R",
-                f"+{reward_sek:,.0f} SEK",
-                f"Mål {target_price:.2f} {currency}",
-            )
-        else:
-            st.info(f"Maxbeloppet räcker inte till en aktie vid {entry_price:.2f} {currency}.")
-    else:
-        st.info("Ange en ingångskurs för att räkna position, risk och möjlig reward.")
-
-    if st.button("Kör regelkontroll & handla nu"):
-        if not ticker.strip():
-            st.error("Ange en aktiesymbol.")
-        elif ib and ib.isConnected():
-            exchange, currency = ("SFB", "SEK") if "Sverige" in market else ("IBIS", "EUR")
             try:
-                result = kor_handelsregel(
-                    ib, ticker, exchange, currency, max_amount, stop_loss
-                )
-                st.success(result)
-            except Exception as exc:
-                st.error(f"IBKR kunde inte genomföra regelkontrollen: {exc}")
-        else:
-            st.info(
-                f"Simulerat läge: Bevakar {ticker.strip()} med max {max_amount} "
-                f"och {stop_loss}% stop-loss. Ingen order skickas."
-            )
+                current_holdings, _ = bygg_portfolj(transactions)
+                held = current_holdings.get(
+                    ticker, {"antal": 0.0, "omkostnad": 0.0}
+                )["antal"]
+                if trade_type == "Sälj" and quantity > held + 1e-10:
+                    st.error(
+                        f"Försäljningen är större än registrerat innehav "
+                        f"({held:g} aktier i {ticker})."
+                    )
+                else:
+                    new_row = pd.DataFrame(
+                        [
+                            {
+                                "Datum": trade_date.isoformat(),
+                                "Aktie": ticker,
+                                "Typ": trade_type,
+                                "Antal": quantity,
+                                "Pris_SEK": price_sek,
+                            }
+                        ],
+                        columns=LOG_COLUMNS,
+                    )
+                    new_row.to_csv(
+                        LOG_FILE,
+                        mode="a",
+                        header=not LOG_FILE.exists(),
+                        index=False,
+                    )
+                    st.success("Affären har lagts till i loggen.")
+                    st.rerun()
+            except (OSError, ValueError) as exc:
+                st.error(f"Kunde inte registrera affären: {exc}")
 
-with tab3:
-    st.subheader("Transaktionslogg för deklaration")
     try:
-        log_df = pd.read_csv(LOG_FILE)
-    except (OSError, pd.errors.ParserError, UnicodeDecodeError) as exc:
-        st.error(f"Kunde inte läsa K4-loggen ({LOG_FILE.name}): {exc}")
-    else:
-        st.dataframe(log_df, width="stretch")
+        positions, k4_rows = bygg_portfolj(transactions)
+    except ValueError as exc:
+        st.error(f"Loggen behöver rättas innan kalkylen kan visas: {exc}")
+        positions, k4_rows = {}, pd.DataFrame()
+
+    if not transactions.empty and positions is not None:
+        if positions:
+            position_rows = [
+                {
+                    "Aktie": symbol,
+                    "Antal": position["antal"],
+                    "Genomsnittligt omkostnadsbelopp (SEK)": position["omkostnad"],
+                }
+                for symbol, position in positions.items()
+                if position["antal"] > 0
+            ]
+            if position_rows:
+                st.markdown("#### Öppna innehav")
+                st.dataframe(pd.DataFrame(position_rows), hide_index=True, width="stretch")
+        realized_total = (
+            float(k4_rows["Vinst_förlust_SEK"].sum())
+            if not k4_rows.empty
+            else 0.0
+        )
+        estimated_tax = max(0.0, realized_total * 0.30)
+        result_columns = st.columns(3)
+        result_columns[0].metric("Realiserat netto", f"{realized_total:,.2f} kr")
+        result_columns[1].metric("Preliminär skatt · 30 %", f"{estimated_tax:,.2f} kr")
+        result_columns[2].metric("Registrerade affärer", f"{len(transactions)}")
+        if not k4_rows.empty:
+            st.markdown("#### Realiserade försäljningar · K4-underlag")
+            st.dataframe(k4_rows, hide_index=True, width="stretch")
+            st.download_button(
+                "Ladda ner K4-underlag som CSV / Excel",
+                data=k4_rows.to_csv(index=False).encode("utf-8-sig"),
+                file_name="k4_underlag.csv",
+                mime="text/csv",
+            )
+        st.markdown("#### Full affärslogg")
+        st.dataframe(transactions, hide_index=True, width="stretch")
         st.download_button(
-            label="Ladda ner CSV till Excel / K4",
-            data=log_df.to_csv(index=False).encode("utf-8"),
-            file_name="mina_affarer_k4.csv",
+            "Ladda ner fullständig logg",
+            data=transactions.to_csv(index=False).encode("utf-8-sig"),
+            file_name="affarslogg.csv",
             mime="text/csv",
         )
+    else:
+        st.info("Din logg är tom. Registrerade affärer visas här.")

@@ -1,5 +1,5 @@
 streamlit
-ib_insync
-pandas
-google-generativeai
 yfinance
+pandas
+numpy
+google-generativeai
