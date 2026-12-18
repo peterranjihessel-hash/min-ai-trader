@@ -2,9 +2,9 @@ name: Petes Bot Automatisk Vaktrobot
 
 on:
   schedule:
-    - cron: '15 8 * * 1-5'   # Mån-fre kl. 09:15 svensk tid (Stockholmsbörsen öppnar)
-    - cron: '45 14 * * 1-5'  # Mån-fre kl. 15:45 svensk tid (USA-börsen öppnar)
-  workflow_dispatch:         # Gör att du även kan starta den manuellt med ett tryck
+    - cron: '15 8 * * 1-5'
+    - cron: '45 14 * * 1-5'
+  workflow_dispatch:
 
 jobs:
   skanna-och-larma:
@@ -17,60 +17,4 @@ jobs:
         env:
           NTFY_TOPIC: "petes-bot-larm-8842"
           BUDGET: "5000"
-        run: |
-          python - << 'EOF'
-          import os, requests
-          import pandas as pd
-          import yfinance as yf
-
-          topic = os.environ["NTFY_TOPIC"]
-          budget = float(os.environ["BUDGET"])
-          tickers = ["INVE-B.ST", "VOLV-B.ST", "SAAB-B.ST", "CAMX.ST", "SECT-B.ST", "PLTR", "NVDA"]
-
-          fx_data = yf.download("SEK=X", period="5d", progress=False)
-          usd_sek = float(fx_data["Close"].iloc[-1]) if not fx_data.empty else 10.50
-
-          basta_bolag = None
-          basta_pris = 0
-          basta_poang = 999
-          basta_avstand = 0
-
-          for t in tickers:
-              try:
-                  df = yf.download(t, period="1y", progress=False)
-                  if df.empty or len(df) < 200:
-                      continue
-                  close = df["Close"][t] if isinstance(df.columns, pd.MultiIndex) else df["Close"]
-                  kurs = float(close.iloc[-1]) * (1.0 if t.endswith(".ST") else usd_sek)
-                  ma50 = float(close.rolling(50).mean().iloc[-1]) * (1.0 if t.endswith(".ST") else usd_sek)
-                  ma200 = float(close.rolling(200).mean().iloc[-1]) * (1.0 if t.endswith(".ST") else usd_sek)
-                  avstand = ((kurs - ma50) / ma50) * 100
-
-                  if kurs > ma200 and -5 < avstand < basta_poang:
-                      basta_poang = avstand
-                      basta_bolag = t
-                      basta_pris = kurs
-                      basta_avstand = avstand
-              except Exception:
-                  pass
-
-          if basta_bolag and basta_pris > 0:
-              antal = int(budget // basta_pris)
-              kostnad = antal * basta_pris
-              stoploss = basta_pris * 0.95
-              msg = (
-                  f"Bästa läge just nu: {basta_bolag}\n"
-                  f"Kurs: {basta_pris:.2f} kr ({basta_avstand:+.1f}% mot 50d snitt)\n"
-                  f"Budget {int(budget)} kr räcker till: {antal} st ({kostnad:.0f} kr)\n"
-                  f"Förslag på stop-loss: {stoploss:.2f} kr"
-              )
-          else:
-              msg = "Marknadskoll klar: Inget klockrent köpläge över 200-dagars trenden just nu. Avvakta."
-
-          requests.post(
-              f"https://ntfy.sh/{topic}",
-              data=msg.encode("utf-8"),
-              headers={"Title": "Petes Bot - Marknadsradar", "Priority": "high"}
-          )
-          print("Skickat:", msg)
-          EOF
+        run: python -c 'import os, requests, pandas as pd, yfinance as yf; topic=os.environ["NTFY_TOPIC"]; budget=float(os.environ["BUDGET"]); tickers=["INVE-B.ST","VOLV-B.ST","SAAB-B.ST","CAMX.ST","SECT-B.ST","PLTR","NVDA"]; fx=yf.download("SEK=X",period="5d",progress=False); usd_sek=float(fx["Close"].squeeze().iloc[-1]) if not fx.empty else 10.50; res=[]; [res.append((t,float((df["Close"][t] if isinstance(df.columns,pd.MultiIndex) else df["Close"]).iloc[-1])*(1.0 if t.endswith(".ST") else usd_sek),((float((df["Close"][t] if isinstance(df.columns,pd.MultiIndex) else df["Close"]).iloc[-1])-float((df["Close"][t] if isinstance(df.columns,pd.MultiIndex) else df["Close"]).rolling(50).mean().iloc[-1]))/float((df["Close"][t] if isinstance(df.columns,pd.MultiIndex) else df["Close"]).rolling(50).mean().iloc[-1]))*100,float((df["Close"][t] if isinstance(df.columns,pd.MultiIndex) else df["Close"]).rolling(200).mean().iloc[-1])*(1.0 if t.endswith(".ST") else usd_sek))) for t in tickers if len(df:=yf.download(t,period="1y",progress=False))>=200]; kandidater=[r for r in res if r[1]>r[3] and r[2]>-5]; kandidater.sort(key=lambda x:x[2]); msg=(f"Bästa läge just nu: {kandidater[0][0]}\nKurs: {kandidater[0][1]:.2f} kr ({kandidater[0][2]:+.1f}% mot 50d snitt)\nBudget {int(budget)} kr räcker till: {int(budget//kandidater[0][1])} st ({int(budget//kandidater[0][1])*kandidater[0][1]:.0f} kr)\nStop-loss: {kandidater[0][1]*0.95:.2f} kr" if kandidater else "Marknadskoll klar: Inget klockrent köpläge över 200d-trenden just nu."); requests.post(f"https://ntfy.sh{topic}",data=msg.encode("utf-8"),headers={"Title":"Petes Bot - Marknadsradar","Priority":"high"}); print(msg)'
