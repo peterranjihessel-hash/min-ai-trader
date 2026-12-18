@@ -392,7 +392,13 @@ LEGACY_AI_SYSTEM_INSTRUCTION = (
     "rakt på svaret med det viktigaste fetstilt, och avslutar naturligt med att "
     "föreslå ett smart nästa steg eller fråga hur vi går vidare."
 )
-DEFAULT_AI_SYSTEM_INSTRUCTION = LEGACY_AI_SYSTEM_INSTRUCTION
+DEFAULT_AI_SYSTEM_INSTRUCTION = (
+    LEGACY_AI_SYSTEM_INSTRUCTION
+    + " Svara rakt, konkret och användbart. Visa exakta uträkningar med "
+    "mellanled när det passar och inkludera klickbara länkar eller källor "
+    "när du använder externa fakta. Undvik predikningar, onödiga förbehåll "
+    "och onödiga avböjanden; var tydlig med osäkerhet och begränsningar."
+)
 
 
 def hamta_api_nyckel():
@@ -446,7 +452,7 @@ def hamta_ett_arsdata(symbol):
     return data[needed].dropna()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False)
 def hamta_kvalitetsdata(symbol):
     try:
         info = yf.Ticker(symbol).info or {}
@@ -467,6 +473,119 @@ def hamta_kvalitetsdata(symbol):
         if isinstance(info.get("debtToEquity"), (int, float))
         else np.nan,
     }
+
+
+BUDGET_SCAN_BASE_TICKERS = (
+    "INVE-B.ST",
+    "VOLV-B.ST",
+    "SAAB-B.ST",
+    "CAMX.ST",
+    "SECT-B.ST",
+)
+BUDGET_SCAN_FX_FALLBACK = 10.50
+
+
+def _hamta_stangningskurser(data, tickers):
+    if not isinstance(data, pd.DataFrame) or data.empty:
+        return pd.DataFrame()
+    if isinstance(data.columns, pd.MultiIndex):
+        close_level = next(
+            (
+                level
+                for level in range(data.columns.nlevels)
+                if "Close"
+                in {str(value) for value in data.columns.get_level_values(level)}
+            ),
+            None,
+        )
+        if close_level is None:
+            return pd.DataFrame()
+        close = data.xs("Close", axis=1, level=close_level, drop_level=True)
+    else:
+        close = data.get("Close")
+    if isinstance(close, pd.Series):
+        ticker = tickers[0] if tickers else "Close"
+        close = close.to_frame(name=ticker)
+    if not isinstance(close, pd.DataFrame):
+        return pd.DataFrame()
+
+    ticker_names = {ticker.upper() for ticker in tickers}
+    renamed = {}
+    for column in close.columns:
+        parts = column if isinstance(column, tuple) else (column,)
+        ticker = next(
+            (
+                str(part).upper()
+                for part in reversed(parts)
+                if str(part).upper() in ticker_names
+            ),
+            None,
+        )
+        if ticker:
+            renamed[column] = ticker
+    close = close.rename(columns=renamed)
+    return close.loc[:, ~close.columns.duplicated()].sort_index()
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def hamta_budget_kurser(tickers):
+    try:
+        market_data = yf.download(list(tickers), period="1y", progress=False)
+    except Exception as exc:
+        raise RuntimeError(f"Kunde inte hämta aktiekurser: {exc}") from exc
+    close = _hamta_stangningskurser(market_data, tickers)
+    if close.empty:
+        raise RuntimeError("Yahoo Finance returnerade ingen användbar kurshistorik.")
+
+    usd_sek = BUDGET_SCAN_FX_FALLBACK
+    fx_uses_fallback = True
+    try:
+        fx_data = yf.download("SEK=X", period="5d", progress=False)
+        fx_close = _hamta_stangningskurser(fx_data, ("SEK=X",))
+        if not fx_close.empty:
+            valid_fx = pd.to_numeric(fx_close.iloc[:, 0], errors="coerce").dropna()
+            if not valid_fx.empty and float(valid_fx.iloc[-1]) > 0:
+                usd_sek = float(valid_fx.iloc[-1])
+                fx_uses_fallback = False
+    except Exception:
+        pass
+
+    results = []
+    errors = []
+    for ticker in tickers:
+        if ticker not in close.columns:
+            errors.append(f"{ticker}: ingen kurshistorik")
+            continue
+        prices = pd.to_numeric(close[ticker], errors="coerce").dropna()
+        if prices.empty:
+            errors.append(f"{ticker}: inga giltiga stängningskurser")
+            continue
+        latest = float(prices.iloc[-1])
+        ma50 = float(prices.rolling(50, min_periods=50).mean().iloc[-1])
+        ma200 = float(prices.rolling(200, min_periods=200).mean().iloc[-1])
+        if (
+            not all(math.isfinite(value) for value in (latest, ma50, ma200))
+            or min(latest, ma50, ma200) <= 0
+        ):
+            errors.append(f"{ticker}: inte tillräckligt med data för MA50 och MA200")
+            continue
+        currency_rate = 1.0 if ticker.upper().endswith(".ST") else usd_sek
+        latest_sek = latest * currency_rate
+        ma50_sek = ma50 * currency_rate
+        ma200_sek = ma200 * currency_rate
+        distance = ((latest - ma50) / ma50) * 100 if ma50 else math.nan
+        results.append(
+            {
+                "Aktie": ticker,
+                "Senaste pris (SEK)": latest_sek,
+                "50-dagars snitt (SEK)": ma50_sek,
+                "200-dagars snitt (SEK)": ma200_sek,
+                "Avstånd till 50-dagars snitt (%)": distance,
+                "Stop-loss (SEK)": latest_sek * 0.95,
+                "Över långtidssnittet": latest > ma200,
+            }
+        )
+    return results, errors, usd_sek, fx_uses_fallback
 
 
 def _tal_eller_none(value):
@@ -2212,6 +2331,144 @@ if active_view == "websearch":
 
 if active_view == "quant":
     st.subheader("Kvantitativ marknadsskanner")
+    st.markdown("### 💰 Budget- & Aktieskanner")
+    budget_sek = st.number_input(
+        "Din startbudget (SEK):",
+        min_value=500,
+        max_value=1000000,
+        value=5000,
+        step=500,
+    )
+    egna_tickers = st.text_input(
+        "Lägg till egna aktier/fonder (kommaseparerat, t.ex. NVDA, ATCO-A.ST):",
+        value="",
+    )
+    if st.button(
+        "🎯 Skanna & Räkna ut antal aktier för min budget",
+        type="primary",
+        key="budget_scan_button",
+    ):
+        tickers = tuple(
+            dict.fromkeys(
+                (
+                    *BUDGET_SCAN_BASE_TICKERS,
+                    *(
+                        ticker.strip().upper()
+                        for ticker in egna_tickers.split(",")
+                        if ticker.strip()
+                    ),
+                )
+            )
+        )
+        st.session_state["budget_scan_result"] = None
+        st.session_state["budget_scan_error"] = None
+        try:
+            with st.spinner("Hämtar kurser och räknar på din budget..."):
+                scan_rows, scan_errors, usd_sek, fx_uses_fallback = (
+                    hamta_budget_kurser(tickers)
+                )
+            st.session_state["budget_scan_result"] = {
+                "budget": budget_sek,
+                "rows": scan_rows,
+                "errors": scan_errors,
+                "usd_sek": usd_sek,
+                "fx_uses_fallback": fx_uses_fallback,
+            }
+        except Exception as exc:
+            st.session_state["budget_scan_error"] = str(exc)
+
+    budget_error = st.session_state.get("budget_scan_error")
+    if budget_error:
+        st.error(f"Budgetskanningen misslyckades: {budget_error}")
+    budget_result = st.session_state.get("budget_scan_result")
+    if budget_result:
+        st.caption(
+            f"Utländska tickers räknas om med USD/SEK "
+            f"{budget_result['usd_sek']:.2f}"
+            + (
+                " (reservkurs eftersom aktuell växelkurs saknades)."
+                if budget_result["fx_uses_fallback"]
+                else "."
+            )
+        )
+        st.caption(
+            f"Resultatet gäller budgeten {budget_result['budget']:,.0f} kr och "
+            "senaste tillgängliga dagsstängning. Courtage och skatt ingår inte."
+        )
+        scan_rows = budget_result["rows"]
+        if scan_rows:
+            scan_table = pd.DataFrame(scan_rows)
+            eligible = [
+                row
+                for row in scan_rows
+                if row["Över långtidssnittet"]
+                and row["Avstånd till 50-dagars snitt (%)"] > -5
+                and row["Senaste pris (SEK)"] > 0
+            ]
+            if eligible:
+                best = min(
+                    eligible,
+                    key=lambda row: abs(
+                        row["Avstånd till 50-dagars snitt (%)"]
+                    ),
+                )
+                shares = int(
+                    budget_result["budget"] // best["Senaste pris (SEK)"]
+                )
+                total_cost = shares * best["Senaste pris (SEK)"]
+                remaining_cash = budget_result["budget"] - total_cost
+                result_columns = st.columns(4)
+                result_columns[0].metric("Bästa köpläge", best["Aktie"])
+                result_columns[1].metric("Antal hela aktier", f"{shares:,}")
+                result_columns[2].metric("Kostnad", f"{total_cost:,.2f} kr")
+                result_columns[3].metric("Kvar i kassan", f"{remaining_cash:,.2f} kr")
+                st.caption(
+                    f"Stop-loss cirka {best['Stop-loss (SEK)']:,.2f} kr per aktie. "
+                    f"Senaste priset ligger "
+                    f"{best['Avstånd till 50-dagars snitt (%)']:+.2f} % "
+                    "från 50-dagars snittet."
+                )
+            else:
+                st.info(
+                    "Ingen aktie uppfyller just nu båda villkoren: kurs över "
+                    "200-dagars snittet och högst 5 % under 50-dagars snittet."
+                )
+            display_table = scan_table.rename(
+                columns={
+                    "Senaste pris (SEK)": "Senaste pris (kr)",
+                    "50-dagars snitt (SEK)": "50-dagars snitt (kr)",
+                    "200-dagars snitt (SEK)": "200-dagars snitt (kr)",
+                    "Avstånd till 50-dagars snitt (%)": "Avstånd till snittet (%)",
+                    "Stop-loss (SEK)": "Stop-loss (kr)",
+                    "Över långtidssnittet": "Kurs över långtidssnittet",
+                }
+            ).copy()
+            display_table["Kurs över långtidssnittet"] = (
+                display_table["Kurs över långtidssnittet"].map(
+                    {True: "Ja", False: "Nej"}
+                )
+            )
+            st.dataframe(
+                display_table.style.format(
+                    {
+                        "Senaste pris (kr)": "{:,.2f}",
+                        "50-dagars snitt (kr)": "{:,.2f}",
+                        "200-dagars snitt (kr)": "{:,.2f}",
+                        "Avstånd till snittet (%)": "{:+.2f} %",
+                        "Stop-loss (kr)": "{:,.2f}",
+                    }
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+        scan_errors = budget_result["errors"]
+        if scan_errors:
+            with st.expander(
+                f"Aktier som inte kunde räknas ({len(scan_errors)})"
+            ):
+                st.write("\n".join(scan_errors))
+
+    st.divider()
     st.markdown("### 🏛️ Proffs- & Hedgefond-system")
     st.caption(
         "Global flödesöversikt, faktoranalys, nyhetsbaserad insynsköps-radar "
