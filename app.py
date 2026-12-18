@@ -383,7 +383,16 @@ LEARNING_MODES = [
     "🌍 Dagens Kunskapspiller (Vidga sinnet)",
     "💡 Kloka Råd & Beslutshjälp",
 ]
+ANTI_HALLUCINATION_SYSTEM_INSTRUCTION = (
+    "FÖRBJUDET: 1) Skriv ALDRIG inledningar, ursäkter eller predikningar om vad "
+    "du inte gör eller inte får ge. 2) Hitta ALDRIG på kurser, nyckeltal, datum "
+    "eller webbadresser – använd enbart exakta siffror från Python-datan och säg "
+    "rakt ut om data saknas. KRAV: Börja ALLTID ditt svar på första ordet med "
+    "det exakta svaret, topplistan och siffrorna användaren bad om."
+)
 LEGACY_AI_SYSTEM_INSTRUCTION = (
+    ANTI_HALLUCINATION_SYSTEM_INSTRUCTION
+    + " "
     "Du är min lojala, ärliga och skarpa bästis och personliga rådgivare. Du pratar "
     "lugnt, naturligt och rakt på sak på vardaglig svenska – aldrig överentusiastiskt, "
     "aldrig stelt eller byråkratiskt, och utan moralpredikningar, pekpinnar eller "
@@ -461,6 +470,8 @@ PROFESSIONAL_ANALYSIS_TEMPLATE = (
     "räkneexempel, inte garanti eller personlig orderrekommendation."
 )
 LEGAL_SYSTEM_INSTRUCTION = (
+    ANTI_HALLUCINATION_SYSTEM_INSTRUCTION
+    + " "
     "Du är en mycket erfaren juridisk analytiker med särskild kompetens inom "
     "svensk och europeisk konsumenträtt, avtalsrätt, e-handel, fraktansvar "
     "(inklusive CMR när det är tillämpligt) och kortreklamationer. Var rak, "
@@ -502,9 +513,20 @@ def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-3.5-flash-lite"):
             "HARM_CATEGORY_DANGEROUS_CONTENT",
         )
     ]
+    effektiv_systeminstruktion = (
+        systeminstruktion or DEFAULT_AI_SYSTEM_INSTRUCTION
+    )
+    if not effektiv_systeminstruktion.startswith(
+        ANTI_HALLUCINATION_SYSTEM_INSTRUCTION
+    ):
+        effektiv_systeminstruktion = (
+            ANTI_HALLUCINATION_SYSTEM_INSTRUCTION
+            + " "
+            + effektiv_systeminstruktion
+        )
     modellparametrar = {
         "model_name": modellnamn,
-        "system_instruction": systeminstruktion or DEFAULT_AI_SYSTEM_INSTRUCTION,
+        "system_instruction": effektiv_systeminstruktion,
         "safety_settings": safety_settings,
     }
 
@@ -513,7 +535,14 @@ def hamta_ai_modell(systeminstruktion=None, modellnamn="gemini-3.5-flash-lite"):
 
 @st.cache_data(ttl=900, show_spinner=False)
 def hamta_ett_arsdata(symbol):
-    data = yf.Ticker(symbol).history(period="1y", interval="1d", auto_adjust=True)
+    try:
+        data = yf.Ticker(symbol).history(
+            period="1y", interval="1d", auto_adjust=True, timeout=6
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Kunde inte hämta kurshistorik för {symbol}: {exc}"
+        ) from exc
     if data.empty:
         return pd.DataFrame()
     data = data.rename(columns=str.title)
@@ -525,7 +554,12 @@ def hamta_ett_arsdata(symbol):
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def hamta_kvalitetsdata(symbol):
-    info = yf.Ticker(symbol).info
+    try:
+        info = yf.Ticker(symbol).info or {}
+    except Exception as exc:
+        raise RuntimeError(
+            f"Kunde inte hämta kvalitetsdata för {symbol}: {exc}"
+        ) from exc
 
     def procent(key):
         value = info.get(key)
@@ -830,7 +864,7 @@ def hamta_marknadsradar():
     for namn, symbol, tillgangstyp in MARKET_RADAR_TICKERS:
         try:
             data = yf.Ticker(symbol).history(
-                period="1y", interval="1d", auto_adjust=True
+                period="1y", interval="1d", auto_adjust=True, timeout=6
             )
             if data.empty or "Close" not in data:
                 misslyckade.append(f"{symbol}: ingen kurshistorik")
@@ -1003,7 +1037,7 @@ def kor_professionell_radar():
         try:
             ticker = yf.Ticker(symbol)
             data = ticker.history(
-                period="6mo", interval="1d", auto_adjust=True
+                period="6mo", interval="1d", auto_adjust=True, timeout=6
             )
             if data.empty or "Close" not in data:
                 misslyckade.append(f"{symbol}: ingen kurshistorik")
@@ -1181,7 +1215,7 @@ def kor_professionell_radar():
 
 def hamta_forumdiskussioner():
     try:
-        traffar = DDGS().text(
+        traffar = DDGS(timeout=6).text(
             "underrated growth stocks OR småbolag aktier fonder forum 2026",
             max_results=5,
         )
@@ -1199,7 +1233,7 @@ def hamta_forumdiskussioner():
 
 def hamta_insynsnyheter():
     try:
-        traffar = DDGS().news(
+        traffar = DDGS(timeout=6).news(
             "insynsköp aktier OR insider buying stocks OR hedge fund flow OR börsen",
             max_results=6,
         )
@@ -1290,8 +1324,8 @@ def kor_gemini(prompt, systeminstruktion=None, bilder=None):
     senaste_fel = None
     for modellnamn in (
         "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-2.0-flash-lite",
     ):
         try:
             model = hamta_ai_modell(systeminstruktion, modellnamn)
@@ -1366,7 +1400,9 @@ def skapa_ai_bilddelar(uppladdade_filer):
             with Image.open(io.BytesIO(fil.getvalue())) as bild:
                 bild.verify()
             with Image.open(io.BytesIO(fil.getvalue())) as bild:
-                bilddelar.append(bild.convert("RGB"))
+                bild = ImageOps.exif_transpose(bild).convert("RGB")
+                bild.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                bilddelar.append(bild)
         except Exception:
             continue
     return bilddelar
@@ -1472,7 +1508,9 @@ def skapa_valvsbilddelar(dokument):
         if post.get("image_base64"):
             bilddata = base64.b64decode(post["image_base64"], validate=True)
             with Image.open(io.BytesIO(bilddata)) as bild:
-                bilddelar.append(bild.convert("RGB"))
+                bild = ImageOps.exif_transpose(bild).convert("RGB")
+                bild.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+                bilddelar.append(bild)
     return bilddelar
 
 
@@ -1481,7 +1519,7 @@ def generera_ai_bild(prompt):
         "https://image.pollinations.ai/prompt/"
         f"{quote_plus(prompt.strip(), safe='')}?width=1024&height=1024&nologo=true"
     )
-    response = requests.get(bild_url, timeout=90)
+    response = requests.get(bild_url, timeout=6)
     response.raise_for_status()
     if not response.headers.get("content-type", "").startswith("image/"):
         raise ValueError("Bildtjänsten returnerade inte en giltig bild.")
@@ -2207,7 +2245,7 @@ if active_view == "websearch":
             st.session_state["websearch_query_saved"] = sokfraga.strip()
             try:
                 with st.spinner("Söker på webben..."):
-                    with DDGS() as duckduckgo:
+                    with DDGS(timeout=6) as duckduckgo:
                         if soklage == "📰 Senaste Nyheterna":
                             traffar = duckduckgo.news(
                                 sokfraga.strip(), region="se-sv", max_results=6
@@ -2992,7 +3030,7 @@ if active_view == "coach":
                     konversation = "\n\n".join(
                         f"{'Användare' if item['role'] == 'user' else 'Coach'}: "
                         f"{item['content']}"
-                        for item in st.session_state.ai_chat_history
+                        for item in st.session_state.ai_chat_history[-14:]
                     )
                     minnesdelar = [
                         f"PROFIL:\n{st.session_state['ai_profile']}",
@@ -3316,7 +3354,7 @@ if active_view == "legal":
             konversation = "\n\n".join(
                 f"{'Användare' if meddelande['role'] == 'user' else 'Assistent'}: "
                 f"{meddelande['content']}"
-                for meddelande in st.session_state["legal_chat_history"]
+                for meddelande in st.session_state["legal_chat_history"][-14:]
             )
             prompt = (
                 f"DAGENS DATUM: {dt.date.today().isoformat()}\n\n"
