@@ -28,6 +28,7 @@ from pypdf import PdfReader
 from streamlit.errors import StreamlitSecretNotFoundError
 
 
+@st.cache_data(show_spinner=False)
 def create_app_icon():
     scale = 3
     size = 512
