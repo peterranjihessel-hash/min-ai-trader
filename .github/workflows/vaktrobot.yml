@@ -68,7 +68,7 @@ jobs:
               msg = "Marknadskoll klar: Inget klockrent köpläge över 200-dagars trenden just nu. Avvakta."
 
           requests.post(
-              f"https://ntfy.sh{topic}",
+              f"https://ntfy.sh/{topic}",
               data=msg.encode("utf-8"),
               headers={"Title": "Petes Bot - Marknadsradar", "Priority": "high"}
           )
