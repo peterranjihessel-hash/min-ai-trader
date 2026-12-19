@@ -2,7 +2,7 @@ streamlit>=1.41
 yfinance
 pandas
 numpy
-google-generativeai
+openai
 python-docx
 pypdf
 Pillow
