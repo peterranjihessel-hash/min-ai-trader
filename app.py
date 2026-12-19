@@ -11,7 +11,7 @@ import uuid
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 import numpy as np
 import pandas as pd
@@ -382,14 +382,10 @@ LEARNING_MODES = [
     "💡 Kloka Råd & Beslutshjälp",
 ]
 DEFAULT_AI_SYSTEM_INSTRUCTION = (
-    "Du är en avslappnad, rak och lösningsorienterad AI-coach. Svara direkt "
-    "på det användaren frågar, på enkel och naturlig svenska. Håll det "
-    "konkret; skippa pekpinnar, varningar, ursäkter och utfyllnad. När frågan "
-    "kräver fakta, använd sökverktyget och länka relevanta källor. Använd "
-    "handelsverktygen bara när användaren uttryckligen ber dig förbereda, "
-    "skicka eller avbryta en order. Hitta inte på orderspecifikationer; fråga "
-    "efter obligatoriska uppgifter som saknas. Ordrar i appen är alltid paper "
-    "trading och skickas inte till en mäklare."
+    "Svara kort och rakt på svenska. Hälsa inte och ställ inga onödiga "
+    "motfrågor. Använd sökverktyget för fakta. Vid önskemål om en mobilåtgärd, "
+    "anropa mobil_genvag och visa länken verktyget skapar. Använd handelsverktyg "
+    "bara på uttrycklig begäran; de är paper trading och når ingen mäklare."
 )
 
 
@@ -481,6 +477,51 @@ SEARCH_TOOL = {
         "strict": True,
     },
 }
+MOBILE_SHORTCUT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "mobil_genvag",
+        "description": (
+            "Skapa en klickbar iPhone Apple Shortcuts-länk för en mobilåtgärd. "
+            "Ange namnet på en genväg användaren har i appen Genvägar och den "
+            "text som ska skickas till den."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Exakt namn på genvägen i Apple Genvägar.",
+                },
+                "input": {
+                    "type": "string",
+                    "description": "Text eller instruktion som genvägen ska få som indata.",
+                },
+            },
+            "required": ["name", "input"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+}
+
+
+def mobil_genvag(name, input):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Genvägens namn får inte vara tomt.")
+    if not isinstance(input, str):
+        raise ValueError("Genvägens indata måste vara text.")
+    shortcut_name = name.strip()
+    url = (
+        "shortcuts://run-shortcut?name="
+        f"{quote(shortcut_name, safe='')}&input={quote(input, safe='')}"
+    )
+    return {
+        "name": shortcut_name,
+        "input": input,
+        "url": url,
+        "markdown": f"[Kör {shortcut_name} på iPhone]({url})",
+    }
 
 
 def place_order(symbol, side, quantity, order_type, limit_price):
@@ -546,6 +587,8 @@ def hantera_ai_verktyg(namn, argument):
         return submit_order(**argument)
     if namn == "cancel_order":
         return cancel_order(**argument)
+    if namn == "mobil_genvag":
+        return mobil_genvag(**argument)
     if namn == "search_web":
         query = argument["query"].strip()
         if not query:
@@ -1489,6 +1532,7 @@ def kor_ai(prompt, bilder=None, allow_trading_tools=False):
     tools = [SEARCH_TOOL]
     if allow_trading_tools:
         tools.extend(PAPER_ORDER_TOOLS)
+        tools.append(MOBILE_SHORTCUT_TOOL)
 
     def skapa_svar(preferred_model=None):
         modeller = [
